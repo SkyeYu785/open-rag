@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterator
 
-from .text import normalize
+from ..config import get_settings
+from .pdf_text import clean_text, reflow
+from .text import join_inline, normalize
+
+logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = {
     ".txt",
@@ -183,6 +188,96 @@ def _parse_html(path: Path) -> ParsedDocument:
 # pdf
 # --------------------------------------------------------------------------- #
 def _parse_pdf(path: Path) -> ParsedDocument:
+    """Parse a PDF, preferring pdfplumber (tables + layout) when available."""
+    engine = get_settings().pdf_engine
+    if engine in {"auto", "pdfplumber"}:
+        try:
+            import pdfplumber  # noqa: F401
+        except ImportError:
+            if engine == "pdfplumber":
+                raise ParseError("缺少 pdfplumber 依赖，无法解析 PDF") from None
+            logger.info("pdfplumber 未安装，PDF 解析回退到 pypdf")
+        else:
+            return _parse_pdf_pdfplumber(path)
+    return _parse_pdf_pypdf(path)
+
+
+def _page_region_text(page, top: float, bottom: float, width: float) -> str:
+    if bottom - top < 2:
+        return ""
+    try:
+        raw = page.crop((0, top, width, bottom)).extract_text() or ""
+    except Exception:  # noqa: BLE001 - keep the rest of the page
+        return ""
+    return normalize(reflow(clean_text(raw)))
+
+
+def _pdf_cell_text(cell: str) -> str:
+    """Join the visual lines inside one table cell."""
+    lines = [line.strip() for line in cell.split("\n") if line.strip()]
+    text = ""
+    for line in lines:
+        text = line if not text else text + join_inline(text[-1], line[0]) + line
+    return normalize(text)
+
+
+def _pdfplumber_table(table, title: str) -> Table | None:
+    try:
+        rows = table.extract()
+    except Exception:  # noqa: BLE001
+        return None
+
+    cleaned: list[list[str]] = []
+    for row in rows:
+        cells = [_pdf_cell_text(cell) if cell else "" for cell in row]
+        if any(cells):
+            cleaned.append(cells)
+
+    parsed = _split_header(cleaned, "列")
+    if parsed is not None:
+        parsed.title = title
+    return parsed
+
+
+def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
+    import pdfplumber
+
+    logging.getLogger("pdfminer").setLevel(logging.ERROR)
+
+    sections: list[Section] = []
+    table_index = 0
+    with pdfplumber.open(str(path)) as pdf:
+        page_count = len(pdf.pages)
+        for number, page in enumerate(pdf.pages, start=1):
+            width = float(page.width)
+            height = float(page.height)
+            tables = sorted(page.find_tables(), key=lambda item: float(item.bbox[1]))
+            cursor = 0.0
+
+            for table in tables:
+                top = max(0.0, float(table.bbox[1]))
+                bottom = min(height, float(table.bbox[3]))
+                if top > cursor:
+                    text = _page_region_text(page, cursor, top, width)
+                    if text:
+                        sections.append(Section(text=text, page=number))
+                table_index += 1
+                parsed = _pdfplumber_table(table, f"表格 {table_index}")
+                if parsed is not None and parsed.rows:
+                    sections.append(Section(table=parsed, page=number))
+                cursor = max(cursor, bottom)
+
+            if cursor < height:
+                text = _page_region_text(page, cursor, height, width)
+                if text:
+                    sections.append(Section(text=text, page=number))
+
+    if not sections:
+        raise ParseError("没有从 PDF 中提取到文本，可能是扫描件（当前版本不支持 OCR）")
+    return ParsedDocument(sections=sections, meta={"pages": page_count, "engine": "pdfplumber"})
+
+
+def _parse_pdf_pypdf(path: Path) -> ParsedDocument:
     try:
         from pypdf import PdfReader
     except ImportError as exc:  # pragma: no cover
@@ -201,13 +296,13 @@ def _parse_pdf(path: Path) -> ParsedDocument:
             raw = page.extract_text() or ""
         except Exception:
             raw = ""
-        text = normalize(raw)
+        text = normalize(reflow(clean_text(raw)))
         if text:
             sections.append(Section(text=text, page=number))
 
     if not sections:
         raise ParseError("没有从 PDF 中提取到文本，可能是扫描件（当前版本不支持 OCR）")
-    return ParsedDocument(sections=sections, meta={"pages": len(reader.pages)})
+    return ParsedDocument(sections=sections, meta={"pages": len(reader.pages), "engine": "pypdf"})
 
 
 # --------------------------------------------------------------------------- #

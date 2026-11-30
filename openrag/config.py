@@ -75,6 +75,7 @@ class Settings:
     relative_cutoff: float
     max_per_doc: int
     dedupe_parent: bool
+    pdf_engine: str
     cors_origins: tuple[str, ...]
     version: str = VERSION
 
@@ -120,6 +121,7 @@ def get_settings() -> Settings:
         relative_cutoff=min(1.0, max(0.0, _float("OPENRAG_RELATIVE_CUTOFF", 0.75))),
         max_per_doc=max(0, _int("OPENRAG_MAX_PER_DOC", 0)),
         dedupe_parent=_bool("OPENRAG_DEDUPE_PARENT", True),
+        pdf_engine=_str("OPENRAG_PDF_ENGINE", "auto").lower(),
         cors_origins=origins or ("*",),
     )
     settings.ensure_dirs()

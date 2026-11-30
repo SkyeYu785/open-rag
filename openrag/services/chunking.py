@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator
 
 from .parsing import Section, Table
+from .text import join_inline
 from .tokens import count_tokens, trim_to_tokens
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -31,6 +32,7 @@ class Part:
     text: str
     start: int | None = None
     end: int | None = None
+    newline: bool = False  # this part starts a new paragraph in the source
 
 
 @dataclass
@@ -168,15 +170,26 @@ def _hard_split(text: str, max_tokens: int, base: int | None) -> list[Part]:
 
 
 def _split_parts(text: str, max_tokens: int, base_offset: int = 0) -> list[Part]:
-    parts: list[Part] = []
+    segments: list[tuple[str, int, bool]] = []
     previous = 0
+    newline = False
     for match in _SPLIT_RE.finditer(text):
         if match.start() > previous:
-            parts.extend(_make_part(text[previous : match.start()], base_offset + previous, max_tokens))
+            segments.append((text[previous : match.start()], previous, newline))
+            newline = False
+        if "\n" in match.group(0):
+            newline = True
         previous = max(previous, match.end())
     if previous < len(text):
-        parts.extend(_make_part(text[previous:], base_offset + previous, max_tokens))
-    return [part for part in parts if part.text]
+        segments.append((text[previous:], previous, newline))
+
+    parts: list[Part] = []
+    for segment, offset, is_newline in segments:
+        made = _make_part(segment, base_offset + offset, max_tokens)
+        if made:
+            made[0].newline = is_newline
+            parts.extend(made)
+    return parts
 
 
 def _table_parts(table: Table, max_tokens: int) -> list[Part]:
@@ -200,8 +213,23 @@ def _table_parts(table: Table, max_tokens: int) -> list[Part]:
     return parts
 
 
-def _group_text(group: list[Part]) -> str:
-    return "\n".join(part.text for part in group)
+def _join_separator(left: str, right: str) -> str:
+    return join_inline(left, right)
+
+
+def _group_text(group: list[Part], table: bool = False) -> str:
+    if table:
+        return "\n".join(part.text for part in group)
+    text = ""
+    for part in group:
+        if not text:
+            text = part.text
+            continue
+        if part.newline:
+            text += "\n" + part.text
+            continue
+        text += _join_separator(text[-1], part.text[0]) + part.text
+    return text
 
 
 def _group_bounds(group: list[Part]) -> tuple[int, int] | None:
@@ -212,7 +240,9 @@ def _group_bounds(group: list[Part]) -> tuple[int, int] | None:
     return min(starts), max(ends)
 
 
-def _pack_parts(parts: list[Part], budget: int, overlap_tokens: int) -> list[list[Part]]:
+def _pack_parts(
+    parts: list[Part], budget: int, overlap_tokens: int, table: bool = False
+) -> list[list[Part]]:
     """Greedily pack parts into groups no larger than ``budget`` tokens."""
     if not parts:
         return []
@@ -235,7 +265,7 @@ def _pack_parts(parts: list[Part], budget: int, overlap_tokens: int) -> list[lis
         groups.append(current)
         carry: Part | None = None
         if overlap_tokens > 0:
-            tail = trim_to_tokens(_group_text(current), overlap_tokens)
+            tail = trim_to_tokens(_group_text(current, table), overlap_tokens)
             if tail and count_tokens(tail) + tokens + 1 <= budget:
                 carry = Part(tail)
         current = [carry, part] if carry is not None else [part]
@@ -285,14 +315,19 @@ def chunk_sections(
                 meta["table"] = block.table.title
 
             parent_budget = max(child_tokens, parent_tokens - prefix_tokens)
-            for group_index, group in enumerate(_pack_parts(parts, parent_budget, 0)):
+            is_table = block.table is not None
+            for group_index, group in enumerate(_pack_parts(parts, parent_budget, 0, is_table)):
                 key = f"{section_index}:{block_index}:{group_index}"
-                chunks.append(_build_chunk(block, prefix, meta, group, "parent", key, None))
+                chunks.append(
+                    _build_chunk(block, prefix, meta, group, "parent", key, None, is_table)
+                )
 
                 child_budget = max(32, child_tokens - prefix_tokens)
-                child_overlap = 0 if block.table is not None else overlap_tokens
-                for child_group in _pack_parts(group, child_budget, child_overlap):
-                    chunks.append(_build_chunk(block, prefix, meta, child_group, "child", None, key))
+                child_overlap = 0 if is_table else overlap_tokens
+                for child_group in _pack_parts(group, child_budget, child_overlap, is_table):
+                    chunks.append(
+                        _build_chunk(block, prefix, meta, child_group, "child", None, key, is_table)
+                    )
 
     return chunks
 
@@ -305,10 +340,11 @@ def _build_chunk(
     level: str,
     key: str | None,
     parent_key: str | None,
+    table: bool,
 ) -> Chunk:
     bounds = _group_bounds(group)
     return Chunk(
-        text=prefix + _group_text(group),
+        text=prefix + _group_text(group, table),
         page=block.page,
         meta=dict(meta),
         level=level,

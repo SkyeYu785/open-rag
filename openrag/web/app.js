@@ -373,6 +373,18 @@ function renderKbView() {
       showChunks(doc, 0);
       return;
     }
+
+    if (button.dataset.action === 'reindex') {
+      try {
+        await api(`/documents/${doc.id}/reindex`, { method: 'POST' });
+        toast('已开始重新解析，完成后分块会更新', 'ok');
+        await loadDocs();
+        ensureDocPolling();
+      } catch (error) {
+        toast(error.message, 'err');
+      }
+      return;
+    }
     if (button.dataset.action === 'delete') {
       const ok = await confirmDialog('删除文档', `确定删除「${doc.name}」及其所有分块吗？`);
       if (!ok) return;
@@ -436,6 +448,7 @@ function renderDocs() {
       <td class="muted">${fmtTime(doc.updated_at)}</td>
       <td class="row-actions">
         <button class="link-btn" data-action="chunks" data-id="${doc.id}" ${doc.status === 'ready' ? '' : 'disabled'}>分块</button>
+        <button class="link-btn" data-action="reindex" data-id="${doc.id}" ${doc.status === 'processing' ? 'disabled' : ''}>重解析</button>
         <button class="link-btn danger" data-action="delete" data-id="${doc.id}">删除</button>
       </td>
     </tr>`;

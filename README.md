@@ -202,6 +202,7 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | `OPENRAG_RELATIVE_CUTOFF` | `0.75` | 低于 `top × 该值` 的结果丢弃 |
 | `OPENRAG_MAX_PER_DOC` | `0` | 每文档最多返回的分块数，0 不限 |
 | `OPENRAG_DEDUPE_PARENT` | `true` | 同一父块只保留最高分子块 |
+| `OPENRAG_PDF_ENGINE` | `auto` | `auto` / `pdfplumber` / `pypdf` |
 | `OPENRAG_HOST` / `OPENRAG_PORT` | `127.0.0.1` / `8000` | 监听地址 |
 | `OPENRAG_CORS_ORIGINS` | `*` | 逗号分隔的允许来源 |
 
@@ -216,6 +217,16 @@ curl -s -X POST localhost:8000/v1/retrieve \
 5. **可回溯**：每块带 `page`、标题路径和 `start_offset/end_offset`（相对所在解析段）。
 
 > `OPENRAG_CHUNK_SIZE` 仍作为 `OPENRAG_CHILD_TOKENS` 的别名保留，但语义已从「字符」改为「token」。
+
+### PDF 清洗与段落还原
+
+PDF 是最容易"看起来能用、实际一团糟"的格式。解析时做了三层处理：
+
+1. **控制字符**：PDF 常把空格编码成 `\x01` 等控制字符，原样输出就是 UI 里的「□」。统一映射为空格；
+2. **兼容字形**：Office 字体经常把汉字映射成康熙部首（`⽂档`、`部⻔`），这类字符既不是常用汉字、BM25 也匹配不到。按 Unicode 兼容映射还原成标准汉字；
+3. **段落还原**：PDF 抽取是逐"视觉行"输出，一行一个 `\n`。利用"行末是否有空格"区分真实段落边界和自动换行，把被折断的句子接回去。
+
+表格使用 pdfplumber 按 bbox 单独抽取，单元格内的换行也会合并，最终生成 `列名: 值` 的结构化分块。**换解析器后需要对已有 PDF 执行「重解析」**（文档列表里的按钮，或 `POST /v1/documents/{id}/reindex`）。
 
 ### 检索结果如何收敛
 
@@ -256,6 +267,7 @@ openrag/
   api/                 knowledge_bases · documents · retrieval · evaluation
   services/
     parsing.py         PDF / DOCX / XLSX / CSV / HTML 解析（表格结构化）
+    pdf_text.py        PDF 控制字符清理、兼容字形还原、段落重排
     chunking.py       parent/child 分块、表格行展开、token 计量
     tokens.py         中英混排的 token 估算（可选 tiktoken）
     embedding.py       hash / sentence-transformers / openai
@@ -281,7 +293,8 @@ pytest
 
 - **单机 SQLite + 内存暴力检索**：目标是单机 10 万级分块以内、开箱即用。再大请换 Milvus / Qdrant（`retrieval.py` 的 `get_index` 是唯一入口）
 - **不做 OCR**：扫描件 PDF 会明确报错，而不是返回空结果
-- **表格结构只覆盖 DOCX / XLSX / CSV**：Markdown 与 HTML 里的表格仍按普通文本处理；PDF 没有版面分析，标题与表格都会退化成纯文本
+- **PDF 解析依赖 pdfplumber**：有边框的表格会抽成结构化表格；无边框表格和多栏排版仍会退化成文本
+- **Markdown / HTML 里的表格**仍按普通文本处理
 - **没有鉴权与多租户**：请只在内网或反向代理之后暴露
 - **没有 LLM 生成**：本项目的产出是「带分数的上下文」，生成交给调用方，避免把模型选择绑定进检索层
 - **BM25 索引在进程内构建**：知识库发生变化时按 `version` 自动重建，重启后首次查询会重建一次
