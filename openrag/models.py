@@ -46,6 +46,7 @@ class DocumentOut(BaseModel):
     error: str | None = None
     chunk_count: int = 0
     char_count: int = 0
+    quality: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     updated_at: str
 

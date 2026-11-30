@@ -73,8 +73,7 @@ def process_document(doc_id: str) -> None:
         matrix = embedder.embed_documents([chunk.text for chunk in children])
         if len(matrix) != len(children):
             raise RuntimeError("embedding 返回的向量数量与分块数量不一致")
-        child_rows = [
-            _chunk_row(
+        child_rows = [            _chunk_row(
                 uuid.uuid4().hex,
                 kb_id,
                 doc_id,
@@ -86,6 +85,8 @@ def process_document(doc_id: str) -> None:
             )
             for ordinal, chunk in enumerate(children)
         ]
+
+        quality = _quality_report(parsed, children)
 
         with db.transaction() as conn:
             conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
@@ -101,12 +102,14 @@ def process_document(doc_id: str) -> None:
             conn.execute(
                 """
                 UPDATE documents
-                SET status = 'ready', error = NULL, chunk_count = ?, char_count = ?, updated_at = ?
+                SET status = 'ready', error = NULL, chunk_count = ?, char_count = ?,
+                    quality = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     len(children),
                     sum(len(chunk.text) for chunk in children),
+                    json.dumps(quality, ensure_ascii=False),
                     db.now(),
                     doc_id,
                 ),
@@ -157,6 +160,31 @@ def _chunk_row(
         json.dumps(chunk.meta, ensure_ascii=False),
         signature,
     )
+
+
+def _quality_report(parsed, children) -> dict:
+    text = "\n".join(section.text for section in parsed.sections if section.text)
+    bad_chars = sum(1 for char in text if char == "\ufffd")
+    empty_pages = int(parsed.meta.get("empty_pages") or 0)
+    tables = [section.table for section in parsed.sections if section.table is not None]
+
+    warnings: list[str] = []
+    if empty_pages:
+        warnings.append(f"{empty_pages} 页没有提取到文本")
+    if bad_chars:
+        warnings.append(f"{bad_chars} 个字符无法识别")
+
+    return {
+        "engine": parsed.meta.get("engine", "unknown"),
+        "pages": parsed.meta.get("pages"),
+        "tables": len(tables),
+        "table_rows": sum(len(table.rows) for table in tables),
+        "empty_pages": empty_pages,
+        "bad_chars": bad_chars,
+        "chunks": len(children),
+        "tokens": sum(count_tokens(chunk.text) for chunk in children),
+        "warnings": warnings,
+    }
 
 
 def delete_document(doc_id: str) -> bool:

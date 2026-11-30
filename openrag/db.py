@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS documents (
     error         TEXT,
     chunk_count   INTEGER NOT NULL DEFAULT 0,
     char_count    INTEGER NOT NULL DEFAULT 0,
+    quality       TEXT NOT NULL DEFAULT '{}',
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
@@ -119,6 +120,9 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
     },
     "eval_cases": {
         "reference_chunks": "TEXT NOT NULL DEFAULT '[]'",
+    },
+    "documents": {
+        "quality": "TEXT NOT NULL DEFAULT '{}'",
     },
 }
 

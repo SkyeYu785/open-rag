@@ -632,6 +632,18 @@ table.table {
   max-width: 460px;
 }
 
+.doc-quality {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.warn-text {
+  margin-top: 2px;
+  color: var(--warn);
+  font-size: 11.5px;
+}
+
 /* ------------------------------------------------------------------- inputs */
 .field {
   display: flex;

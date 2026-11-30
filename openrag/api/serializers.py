@@ -39,6 +39,7 @@ def document_payload(row: dict[str, Any]) -> dict[str, Any]:
         "error": row.get("error"),
         "chunk_count": row["chunk_count"],
         "char_count": row["char_count"],
+        "quality": db.loads(row.get("quality"), {}),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }

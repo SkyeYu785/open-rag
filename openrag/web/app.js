@@ -1,7 +1,7 @@
 /* open-rag web UI — zero build step, plain ES module. */
 
 const API = '/v1';
-const SUPPORTED = '.pdf,.docx,.xlsx,.csv,.md,.markdown,.txt,.html,.htm';
+const SUPPORTED = '.pdf,.docx,.xlsx,.pptx,.csv,.md,.markdown,.txt,.html,.htm,.eml';
 
 const state = {
   route: 'documents',
@@ -275,7 +275,7 @@ function renderKbView() {
       <input type="file" id="file-input" multiple hidden accept="${SUPPORTED}" />
       <div class="dz-icon">⇪</div>
       <div class="dz-title">拖拽文件到此处，或点击选择</div>
-      <div class="dz-hint">支持 PDF / DOCX / XLSX / CSV / MD / TXT / HTML · 单文件 ≤ ${maxMb}MB</div>
+      <div class="dz-hint">支持 PDF / DOCX / XLSX / PPTX / CSV / MD / TXT / HTML / EML · 单文件 ≤ ${maxMb}MB</div>
     </label>
 
     <div class="card section">
@@ -432,12 +432,29 @@ function renderDocs() {
 
   body.innerHTML = state.docs.map((doc) => {
     const ext = (doc.ext || '').replace('.', '').toUpperCase() || 'FILE';
+    const quality = doc.quality || {};
+    const qualityBits = [];
+    if (quality.engine) qualityBits.push(quality.engine);
+    if (quality.pages) qualityBits.push(`${quality.pages} 页`);
+    if (quality.tables) qualityBits.push(`${quality.tables} 表`);
+    if (typeof quality.empty_pages === 'number') {
+      qualityBits.push(quality.empty_pages ? `空页 ${quality.empty_pages}` : '无空页');
+    }
+    const warnings = Array.isArray(quality.warnings) ? quality.warnings : [];
+    const qualityLine = qualityBits.length
+      ? `<div class="doc-quality">解析：${escapeHtml(qualityBits.join(' · '))}</div>`
+      : '';
+    const warningLine = warnings.length
+      ? `<div class="warn-text">${escapeHtml(warnings.join('；'))}</div>`
+      : '';
     return `<tr>
       <td>
         <div class="doc-name">
           <span class="file-ext">${escapeHtml(ext)}</span>
           <div style="min-width:0">
             <div class="name">${escapeHtml(doc.name)}</div>
+            ${qualityLine}
+            ${warningLine}
             ${doc.error ? `<div class="err-text">${escapeHtml(doc.error)}</div>` : ''}
           </div>
         </div>

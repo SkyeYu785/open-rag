@@ -5,7 +5,7 @@
 > 只做 RAG 里的 **R**（Retrieval），不绑定任何 LLM。这样它既能被 Dify / LangChain / 自研 Agent 直接当检索层用，也能独立做召回质量评测。
 
 ```
-文档入库  PDF / DOCX / XLSX / CSV / Markdown / TXT / HTML
+文档入库  PDF / DOCX / XLSX / PPTX / CSV / Markdown / TXT / HTML / EML
 分块      结构感知，parent（小节/整表）+ child（检索单元），token 口径计量
 检索      向量（dense）+ BM25（sparse），RRF 融合，命中 child、返回 parent 上下文
 评测      Hit@k / Recall@k / MRR / nDCG@k，逐条可追溯到检索结果
@@ -16,8 +16,10 @@
 - **零外部服务**：SQLite 存元数据与向量，进程内暴力检索；不需要 Milvus / ES / Redis
 - **中文友好**：BM25 使用汉字 uni/bi-gram，无需 jieba；混合检索对中文短查询更稳
 - **父子块检索**：小块建索引保证精度，命中后回填父块保证上下文完整
-- **表格行展开**：DOCX / XLSX / CSV 的表格按 `列名: 值` 渲染，表头随每个分块重复
+- **表格行展开**：PDF / DOCX / XLSX / CSV 的表格按 `列名: 值` 渲染，表头随每个分块重复
 - **重排 + 过滤**：可选 cross-encoder 重排（HTTP / 本地），再按相对分、父块去重和每文档上限收敛结果
+- **解析质量报告**：每份文档记录解析引擎、页数、表格数、空页、无法识别字符，异常在 UI 标出
+- **解析器可插拔**：注册一个 `ParserSpec` 即可支持新格式，上传校验自动更新
 - **可插拔 embedding**：内置离线 hash 向量兜底，支持 sentence-transformers（BGE 等）与任意 OpenAI 兼容接口
 - **可评测**：自带标注数据管理与评测页，改 chunk 策略 / 换模型后能立刻看到指标变化
 - **两个页面**：知识库文档管理、检索评测；无构建步骤（原生 ES Module + CSS）
@@ -228,6 +230,42 @@ PDF 是最容易"看起来能用、实际一团糟"的格式。解析时做了�
 
 表格使用 pdfplumber 按 bbox 单独抽取，单元格内的换行也会合并，最终生成 `列名: 值` 的结构化分块。**换解析器后需要对已有 PDF 执行「重解析」**（文档列表里的按钮，或 `POST /v1/documents/{id}/reindex`）。
 
+### 解析质量报告
+
+每份文档入库后都会生成 `quality` 元数据（API 和 UI 都可见）：
+
+```json
+{
+  "engine": "pdfplumber",
+  "pages": 20,
+  "tables": 30,
+  "table_rows": 87,
+  "empty_pages": 0,
+  "bad_chars": 0,
+  "chunks": 101,
+  "tokens": 18342,
+  "warnings": []
+}
+```
+
+`empty_pages > 0` 通常意味着扫描页或解析失败；`bad_chars` 是清洗后仍无法识别的替换字符。有异常时文档列表会在文件名下方标黄，方便先处理"脏数据"再谈检索效果。
+
+### 扩展解析器
+
+```python
+from openrag.services.parsing import ParsedDocument, ParserSpec, Section, register_parser
+
+
+def parse_jsonl(path):
+    text = path.read_text(encoding="utf-8")
+    return ParsedDocument(sections=[Section(text=text)], meta={"engine": "jsonl"})
+
+
+register_parser(ParserSpec("jsonl", (".jsonl",), parse_jsonl, "JSON Lines"))
+```
+
+注册后上传校验（`SUPPORTED_EXTENSIONS`）、`parse_file` 会自动包含新格式。解析器优先按**内容**判断类型（`%PDF`、ZIP 里的 `word/`/`xl/`/`ppt/`、邮件头），扩展名只作兜底。
+
 ### 检索结果如何收敛
 
 `top_k` 只是上限，不代表一定返回 k 条。每次检索：
@@ -266,7 +304,7 @@ openrag/
   models.py            Pydantic 请求/响应模型
   api/                 knowledge_bases · documents · retrieval · evaluation
   services/
-    parsing.py         PDF / DOCX / XLSX / CSV / HTML 解析（表格结构化）
+    parsing.py        解析器注册表 + PDF / DOCX / XLSX / PPTX / CSV / HTML / EML
     pdf_text.py        PDF 控制字符清理、兼容字形还原、段落重排
     chunking.py       parent/child 分块、表格行展开、token 计量
     tokens.py         中英混排的 token 估算（可选 tiktoken）
