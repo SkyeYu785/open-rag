@@ -20,6 +20,8 @@
 - **重排 + 过滤**：可选 cross-encoder 重排（HTTP / 本地），再按相对分、父块去重和每文档上限收敛结果
 - **解析质量报告**：每份文档记录解析引擎、页数、表格数、空页、无法识别字符，异常在 UI 标出
 - **解析器可插拔**：注册一个 `ParserSpec` 即可支持新格式，上传校验自动更新
+- **统一文档模型**：解析结果同时提供扁平 sections 和带类型的 blocks（heading/paragraph/table，含 page/level/bbox）
+- **去页眉页脚/水印**：跨页重复的短行和页码自动剔除，减少检索噪声
 - **可插拔 embedding**：内置离线 hash 向量兜底，支持 sentence-transformers（BGE 等）与任意 OpenAI 兼容接口
 - **可评测**：自带标注数据管理与评测页，改 chunk 策略 / 换模型后能立刻看到指标变化
 - **两个页面**：知识库文档管理、检索评测；无构建步骤（原生 ES Module + CSS）
@@ -205,6 +207,8 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | `OPENRAG_MAX_PER_DOC` | `0` | 每文档最多返回的分块数，0 不限 |
 | `OPENRAG_DEDUPE_PARENT` | `true` | 同一父块只保留最高分子块 |
 | `OPENRAG_PDF_ENGINE` | `auto` | `auto` / `pdfplumber` / `pypdf` |
+| `OPENRAG_STRIP_BOILERPLATE` | `true` | 去除跨页重复的页眉页脚/水印/页码 |
+| `OPENRAG_PDF_TABLE_FALLBACK` | `true` | 无框线表格的文本策略回退 |
 | `OPENRAG_HOST` / `OPENRAG_PORT` | `127.0.0.1` / `8000` | 监听地址 |
 | `OPENRAG_CORS_ORIGINS` | `*` | 逗号分隔的允许来源 |
 
@@ -230,6 +234,42 @@ PDF 是最容易"看起来能用、实际一团糟"的格式。解析时做了�
 
 表格使用 pdfplumber 按 bbox 单独抽取，单元格内的换行也会合并，最终生成 `列名: 值` 的结构化分块。**换解析器后需要对已有 PDF 执行「重解析」**（文档列表里的按钮，或 `POST /v1/documents/{id}/reindex`）。
 
+### 页眉页脚、水印与页码
+
+跨页统计短行（≤80 字符）的出现次数，出现在 ≥60% 页面上的行判定为 running header/footer 或水印，直接删除；只由页码构成的行（`- 3 -`、`第 3 页`、`3 / 20`）也会清掉。删除条数记录在 `quality.boilerplate_lines`。
+
+```bash
+OPENRAG_STRIP_BOILERPLATE=true   # 默认开启
+```
+
+### 表格增强
+
+- **合并单元格**：DOCX 同一行里因合并产生的重复值去重；XLSX 保留空单元格的位置（不会再把列错位）；PDF 单元格内部的换行会合并成一行；
+- **跨页续表**：上一页表格贴到底部 + 下一页表格贴着顶部 + 列数一致时，判定为同一张表，继承表头、丢弃重复表头行，标题标记「（续）」；
+- **无边框表格**：优先用框线识别；没有框线时回退到 `text` 策略，并要求至少 2 列、2 行、单元格填充率 ≥ 40%，避免把正文切成假表格。
+
+```bash
+OPENRAG_PDF_TABLE_FALLBACK=true   # 默认开启
+```
+
+### 统一文档模型
+
+解析结果同时提供两种视图：
+
+- `sections`：扁平、保序，供分块使用；
+- `blocks`：带类型的结构，`heading / paragraph / table`，含 `page`、`level`、`bbox`。
+
+```python
+from openrag.services.parsing import parse_file
+
+document = parse_file(path)
+for page in document.to_pages():
+    for block in page.blocks:
+        print(page.number, block.type, block.level, block.text[:40])
+```
+
+PDF 的 `bbox` 来自 pdfplumber 的区域/表格坐标，后续做引用高亮、多栏合并时可以直接用；Office 文档没有坐标，`bbox` 为 `None`。
+
 ### 解析质量报告
 
 每份文档入库后都会生成 `quality` 元数据（API 和 UI 都可见）：
@@ -242,6 +282,8 @@ PDF 是最容易"看起来能用、实际一团糟"的格式。解析时做了�
   "table_rows": 87,
   "empty_pages": 0,
   "bad_chars": 0,
+  "boilerplate_lines": 4,
+  "blocks": 59,
   "chunks": 101,
   "tokens": 18342,
   "warnings": []
@@ -305,7 +347,8 @@ openrag/
   api/                 knowledge_bases · documents · retrieval · evaluation
   services/
     parsing.py        解析器注册表 + PDF / DOCX / XLSX / PPTX / CSV / HTML / EML
-    pdf_text.py        PDF 控制字符清理、兼容字形还原、段落重排
+    document.py       统一文档模型（Block / Page / Section）
+    pdf_text.py        PDF 控制字符清理、兼容字形还原、段落重排、页眉页脚去除
     chunking.py       parent/child 分块、表格行展开、token 计量
     tokens.py         中英混排的 token 估算（可选 tiktoken）
     embedding.py       hash / sentence-transformers / openai

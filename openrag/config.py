@@ -76,6 +76,8 @@ class Settings:
     max_per_doc: int
     dedupe_parent: bool
     pdf_engine: str
+    strip_boilerplate: bool
+    pdf_table_fallback: bool
     cors_origins: tuple[str, ...]
     version: str = VERSION
 
@@ -122,6 +124,8 @@ def get_settings() -> Settings:
         max_per_doc=max(0, _int("OPENRAG_MAX_PER_DOC", 0)),
         dedupe_parent=_bool("OPENRAG_DEDUPE_PARENT", True),
         pdf_engine=_str("OPENRAG_PDF_ENGINE", "auto").lower(),
+        strip_boilerplate=_bool("OPENRAG_STRIP_BOILERPLATE", True),
+        pdf_table_fallback=_bool("OPENRAG_PDF_TABLE_FALLBACK", True),
         cors_origins=origins or ("*",),
     )
     settings.ensure_dirs()

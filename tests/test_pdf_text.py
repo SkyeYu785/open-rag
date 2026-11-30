@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from openrag.services.pdf_text import clean_text, reflow
+from openrag.services.pdf_text import clean_text, detect_boilerplate, reflow, strip_boilerplate
 from openrag.services.text import normalize
 
 
@@ -40,3 +40,22 @@ def test_reflow_joins_latin_words_with_a_space():
 
 def test_clean_text_strips_soft_hyphen_and_zero_width():
     assert clean_text("检\u00ad索\u200b系统") == "检索系统"
+
+
+def test_boilerplate_detection_finds_repeated_headers():
+    texts = ["内部资料\n第一页正文。", "内部资料\n第二页正文。", "内部资料\n第三页正文。"]
+    boilerplate = detect_boilerplate(texts, 3)
+
+    assert "内部资料" in boilerplate
+    assert "第一页正文。" not in boilerplate
+
+
+def test_boilerplate_stripping_removes_headers_and_page_numbers():
+    boilerplate = {"内部资料"}
+    cleaned, removed = strip_boilerplate("内部资料\n正文内容。\n- 3 -", boilerplate)
+
+    assert "内部资料" not in cleaned
+    assert "3" not in cleaned
+    assert "正文内容。" in cleaned
+    assert removed == 2
+

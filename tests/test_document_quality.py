@@ -15,6 +15,8 @@ def test_document_quality_report(client, kb):
     assert quality["chunks"] == documents[0]["chunk_count"]
     assert quality["tables"] == 0
     assert quality["empty_pages"] == 0
+    assert quality["boilerplate_lines"] == 0
+    assert quality["blocks"] > 0
     assert quality["warnings"] == []
     assert quality["tokens"] > 0
 

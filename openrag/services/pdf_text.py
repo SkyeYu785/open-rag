@@ -11,6 +11,7 @@ Both are repaired here, before chunking.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from .text import CONTROL_RE, map_compat
 
@@ -80,3 +81,60 @@ def reflow(text: str) -> str:
         last_hard = hard
 
     return "\n".join(lines).strip()
+
+
+# --------------------------------------------------------------------------- #
+# boilerplate (running headers, footers, watermarks, page numbers)
+# --------------------------------------------------------------------------- #
+_PAGE_NUMBER_RE = re.compile(
+    r"^("
+    r"第\s*\d{1,4}\s*页(\s*[/／]\s*共?\s*\d{1,4}\s*页)?"
+    r"|\d{1,4}\s*[/／]\s*\d{1,4}"
+    r"|[-—–]?\s*\d{1,4}\s*[-—–]?"
+    r")$"
+)
+
+
+def is_page_number(line: str) -> bool:
+    return bool(_PAGE_NUMBER_RE.match(line.strip()))
+
+
+def detect_boilerplate(
+    texts: list[str],
+    page_count: int,
+    *,
+    min_ratio: float = 0.6,
+    min_pages: int = 3,
+    max_length: int = 80,
+) -> set[str]:
+    """Find short lines that repeat on most pages (headers, footers, watermarks)."""
+    if page_count < min_pages or not texts:
+        return set()
+
+    counter: Counter[str] = Counter()
+    for text in texts:
+        seen: set[str] = set()
+        for line in text.split("\n"):
+            key = line.strip()
+            if 0 < len(key) <= max_length and key not in seen:
+                counter[key] += 1
+                seen.add(key)
+
+    threshold = max(min_pages, int(page_count * min_ratio))
+    return {line for line, count in counter.items() if count >= threshold}
+
+
+def strip_boilerplate(text: str, boilerplate: set[str]) -> tuple[str, int]:
+    """Remove running headers/footers and page-number-only lines."""
+    removed = 0
+    kept: list[str] = []
+    for line in text.split("\n"):
+        key = line.strip()
+        if not key:
+            kept.append("")
+            continue
+        if key in boilerplate or is_page_number(key):
+            removed += 1
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip(), removed

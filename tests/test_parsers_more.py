@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from openpyxl import Workbook
 from pptx import Presentation
 from pptx.util import Inches
 
 from openrag.services.parsing import (
     SUPPORTED_EXTENSIONS,
     detect_extension,
+    is_table_continuation,
     parse_file,
 )
 
@@ -89,3 +91,34 @@ def test_detect_extension_sniffs_content_not_suffix(tmp_path):
 
 def test_supported_extensions_include_new_formats():
     assert {".pptx", ".eml", ".pdf", ".docx", ".xlsx", ".csv"} <= SUPPORTED_EXTENSIONS
+
+
+def test_xlsx_keeps_empty_cells_aligned(tmp_path):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["型号", "压力", "库存"])
+    sheet.append(["E-201", None, "12"])
+    path = tmp_path / "parts.xlsx"
+    workbook.save(path)
+
+    table = parse_file(path).sections[0].table
+
+    assert table is not None
+    assert table.rows == [["E-201", "", "12"]]
+
+
+def test_table_continuation_heuristics():
+    last = {
+        "page": 1,
+        "bottom": 780.0,
+        "height": 800.0,
+        "columns": 3,
+        "headers": ["a", "b", "c"],
+        "title": "表格 1",
+    }
+
+    assert is_table_continuation(last, 2, 50.0, 3)  # top of the next page, same width
+    assert not is_table_continuation(last, 3, 50.0, 3)  # not the next page
+    assert not is_table_continuation(last, 2, 400.0, 3)  # starts mid-page
+    assert not is_table_continuation(last, 2, 50.0, 2)  # different column count
+
