@@ -1,4 +1,6 @@
 :root {
+  color-scheme: only light;
+  accent-color: var(--accent);
   --bg: #f6f6f7;
   --panel: #ffffff;
   --panel-2: #fafafb;
@@ -22,10 +24,13 @@
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 16px rgba(16, 24, 40, 0.04);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
+  --scrollbar-thumb: rgba(113, 113, 122, 0.42);
+  --scrollbar-thumb-hover: rgba(113, 113, 122, 0.68);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: only dark;
     --bg: #0b0b0e;
     --panel: #141418;
     --panel-2: #101014;
@@ -47,6 +52,8 @@
     --info: #60a5fa;
     --info-soft: #0b1a33;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+    --scrollbar-thumb: rgba(161, 161, 170, 0.38);
+    --scrollbar-thumb-hover: rgba(161, 161, 170, 0.62);
   }
 }
 
@@ -412,6 +419,7 @@ a {
 .btn:hover:not(:disabled) {
   background: var(--panel-2);
   border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .btn:disabled {
@@ -426,6 +434,8 @@ a {
 }
 
 .btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
   filter: brightness(1.06);
 }
 
@@ -1136,22 +1146,24 @@ textarea {
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
+  background: transparent;
 }
 
 *::-webkit-scrollbar-track {
   background: transparent;
+  box-shadow: none;
 }
 
 *::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
   border: 2px solid transparent;
-  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
 }
 
@@ -1170,7 +1182,7 @@ textarea {
   html,
   * {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }
 
