@@ -18,6 +18,7 @@
 - **父子块检索**：小块建索引保证精度，命中后回填父块保证上下文完整
 - **表格行展开**：PDF / DOCX / XLSX / CSV 的表格按 `列名: 值` 渲染，表头随每个分块重复
 - **重排 + 过滤**：可选 cross-encoder 重排（HTTP / 本地），再按相对分、父块去重和每文档上限收敛结果
+- **可插拔向量存储**：默认 SQLite + 进程内矩阵；可选 Chroma，按文档增量 upsert/delete
 - **解析质量报告**：每份文档记录解析引擎、页数、表格数、空页、无法识别字符，异常在 UI 标出
 - **解析器可插拔**：注册一个 `ParserSpec` 即可支持新格式，上传校验自动更新
 - **统一文档模型**：解析结果同时提供扁平 sections 和带类型的 blocks（heading/paragraph/table，含 page/level/bbox）
@@ -206,6 +207,11 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | `OPENRAG_RELATIVE_CUTOFF` | `0.75` | 低于 `top × 该值` 的结果丢弃 |
 | `OPENRAG_MAX_PER_DOC` | `0` | 每文档最多返回的分块数，0 不限 |
 | `OPENRAG_DEDUPE_PARENT` | `true` | 同一父块只保留最高分子块 |
+| `OPENRAG_VECTOR_STORE` | `memory` | `memory` / `chroma` |
+| `OPENRAG_CHROMA_PATH` | `chroma` | 相对 `OPENRAG_DATA_DIR` 的本地目录 |
+| `OPENRAG_CHROMA_URL` | – | 设置后改用 Chroma server |
+| `OPENRAG_CHROMA_COLLECTION` | `openrag_chunks` | collection 名称 |
+| `OPENRAG_CHROMA_SEARCH_EF` | `100` | HNSW 搜索宽度，越大召回越高、越慢 |
 | `OPENRAG_PDF_ENGINE` | `auto` | `auto` / `pdfplumber` / `pypdf` |
 | `OPENRAG_STRIP_BOILERPLATE` | `true` | 去除跨页重复的页眉页脚/水印/页码 |
 | `OPENRAG_PDF_TABLE_FALLBACK` | `true` | 无框线表格的文本策略回退 |
@@ -292,6 +298,35 @@ python scripts/make_test_docs.py --out testdata/p0
 
 `pytest tests/test_p0_documents.py` 会现场生成这些文件并断言上述行为。
 
+### 向量存储（memory / Chroma）
+
+向量层有两套实现，通过 `OPENRAG_VECTOR_STORE` 切换：
+
+| | `memory`（默认） | `chroma` |
+| --- | --- | --- |
+| 向量位置 | SQLite `chunks.embedding` | Chroma collection |
+| 检索时 | 全量载入 numpy 矩阵 | 查询 Chroma（HNSW） |
+| 文档变更 | 整库重建向量索引 | 只 upsert/delete 该文档 |
+| 规模 | 约十万级 | 百万级（视资源） |
+| 依赖 | 无 | `chromadb` |
+
+```bash
+pip install "open-rag[chroma]"
+
+# .env
+OPENRAG_VECTOR_STORE=chroma
+OPENRAG_CHROMA_PATH=chroma
+OPENRAG_CHROMA_COLLECTION=openrag_chunks
+OPENRAG_CHROMA_SEARCH_EF=100
+
+# 把已有 SQLite 向量回填到 Chroma（可重复执行）
+python scripts/migrate_vectors.py
+```
+
+回滚只需把 `OPENRAG_VECTOR_STORE` 改回 `memory`——SQLite 里的向量一直都在。详细的改前/改后对比、基准数据和注意事项见 [`docs/chroma-migration.md`](docs/chroma-migration.md)。
+
+> 注意：Chroma 只接管向量层，BM25 仍在进程内全量构建；要做到完全增量，下一步需要把 BM25 迁到 FTS5 或搜索引擎。
+
 ### 解析质量报告
 
 每份文档入库后都会生成 `quality` 元数据（API 和 UI 都可见）：
@@ -376,11 +411,13 @@ openrag/
     embedding.py       hash / sentence-transformers / openai
     bm25.py            中文 uni/bi-gram BM25
     rerank.py          rerank 客户端（HTTP / 本地 CrossEncoder）
+    vector_store.py    向量存储（memory / Chroma）
     retrieval.py       向量 + BM25 + RRF + rerank + 过滤
     ingestion.py       解析 → 分块 → 向量化 → 入库
     evaluation.py      指标计算与评测任务
   web/                 零构建 Web UI（index.html / app.js / styles.css）
 scripts/seed_demo.py   演示数据
+scripts/migrate_vectors.py  把 SQLite 向量回填到 Chroma
 tests/                 API 与单元测试
 ```
 
@@ -394,7 +431,7 @@ pytest
 
 ## 设计取舍与已知限制
 
-- **单机 SQLite + 内存暴力检索**：目标是单机 10 万级分块以内、开箱即用。再大请换 Milvus / Qdrant（`retrieval.py` 的 `get_index` 是唯一入口）
+- **单机 SQLite + 内存向量检索（默认）**：目标是单机 10 万级分块以内、开箱即用。更大的数据量请启用 `OPENRAG_VECTOR_STORE=chroma`，或替换为 Milvus / Qdrant / pgvector（`vector_store.py` 是唯一入口）
 - **不做 OCR**：扫描件 PDF 会明确报错，而不是返回空结果
 - **PDF 解析依赖 pdfplumber**：有边框的表格会抽成结构化表格；无边框表格和多栏排版仍会退化成文本
 - **Markdown / HTML 里的表格**仍按普通文本处理

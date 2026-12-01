@@ -10,6 +10,8 @@ from fastapi import APIRouter, HTTPException
 
 from .. import db
 from ..models import KnowledgeBaseCreate, KnowledgeBaseOut, KnowledgeBaseUpdate
+from ..services import retrieval
+from ..services.vector_store import get_vector_store
 from .serializers import get_kb_or_404, kb_summary
 
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge-bases"])
@@ -77,7 +79,12 @@ def update_knowledge_base(kb_id: str, payload: KnowledgeBaseUpdate) -> dict:
 def delete_knowledge_base(kb_id: str) -> None:
     get_kb_or_404(kb_id)
     paths = [row["path"] for row in db.query_all("SELECT path FROM documents WHERE kb_id = ?", (kb_id,))]
+    try:
+        get_vector_store().delete(kb_id)
+    except Exception:  # noqa: BLE001 - best effort; kb rows are the source of truth
+        pass
     db.execute("DELETE FROM knowledge_bases WHERE id = ?", (kb_id,))
+    retrieval.invalidate(kb_id)
     for raw in paths:
         try:
             Path(raw).unlink(missing_ok=True)

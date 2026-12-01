@@ -78,6 +78,11 @@ class Settings:
     pdf_engine: str
     strip_boilerplate: bool
     pdf_table_fallback: bool
+    vector_store: str
+    chroma_path: Path
+    chroma_url: str
+    chroma_collection: str
+    chroma_search_ef: int
     cors_origins: tuple[str, ...]
     version: str = VERSION
 
@@ -126,6 +131,11 @@ def get_settings() -> Settings:
         pdf_engine=_str("OPENRAG_PDF_ENGINE", "auto").lower(),
         strip_boilerplate=_bool("OPENRAG_STRIP_BOILERPLATE", True),
         pdf_table_fallback=_bool("OPENRAG_PDF_TABLE_FALLBACK", True),
+        vector_store=_str("OPENRAG_VECTOR_STORE", "memory").lower(),
+        chroma_path=data_dir / _str("OPENRAG_CHROMA_PATH", "chroma"),
+        chroma_url=_str("OPENRAG_CHROMA_URL"),
+        chroma_collection=_str("OPENRAG_CHROMA_COLLECTION", "openrag_chunks"),
+        chroma_search_ef=max(10, _int("OPENRAG_CHROMA_SEARCH_EF", 100)),
         cors_origins=origins or ("*",),
     )
     settings.ensure_dirs()

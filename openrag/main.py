@@ -13,6 +13,7 @@ from . import db
 from .api import documents, evaluation, knowledge_bases, retrieval
 from .config import get_settings
 from .services import embedding, rerank
+from .services import vector_store as vector_store_service
 
 settings = get_settings()
 
@@ -63,6 +64,7 @@ def health() -> dict:
             "overlap_tokens": settings.overlap_tokens,
         },
         "rerank": rerank.rerank_info(),
+        "vector_store": vector_store_service.vector_store_info(),
         "retrieval": {
             "min_score": settings.min_score,
             "relative_cutoff": settings.relative_cutoff,

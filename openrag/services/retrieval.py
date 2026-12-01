@@ -20,6 +20,7 @@ from ..config import get_settings
 from .bm25 import BM25Index
 from .embedding import get_embedder
 from .rerank import get_reranker, reranker_status, validate_scores
+from .vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,8 @@ class KBIndex:
     metas: list[dict]
     parent_ids: list[str | None]
     parent_texts: list[str | None]
-    matrix: np.ndarray
     bm25: BM25Index
+    id_index: dict[str, int]
 
 
 _cache: dict[str, KBIndex] = {}
@@ -61,6 +62,7 @@ def invalidate(kb_id: str | None = None) -> None:
             _cache.clear()
         else:
             _cache.pop(kb_id, None)
+    get_vector_store().invalidate(kb_id)
 
 
 def _build(kb_id: str, version: int) -> KBIndex:
@@ -68,12 +70,12 @@ def _build(kb_id: str, version: int) -> KBIndex:
         """
         SELECT c.id, c.doc_id, c.ordinal, c.text, c.page, c.token_count,
                c.start_offset, c.end_offset, c.meta, c.parent_id,
-               c.embedding, c.dim, c.embedding_sig,
+               c.dim, c.embedding_sig,
                d.name AS doc_name, p.text AS parent_text
         FROM chunks c
         JOIN documents d ON d.id = c.doc_id
         LEFT JOIN chunks p ON p.id = c.parent_id
-        WHERE c.kb_id = ? AND c.level = 'child'
+        WHERE c.kb_id = ? AND c.level = 'child' AND d.status = 'ready'
         ORDER BY c.doc_id, c.ordinal
         """,
         (kb_id,),
@@ -105,23 +107,13 @@ def _build(kb_id: str, version: int) -> KBIndex:
             metas=[],
             parent_ids=[],
             parent_texts=[],
-            matrix=np.zeros((0, 0), dtype=np.float32),
             bm25=BM25Index([]),
+            id_index={},
         )
 
     dim = int(rows[0]["dim"]) or embedder.dim
-    matrix = np.zeros((len(rows), dim), dtype=np.float32)
-    for index, row in enumerate(rows):
-        if row["embedding"]:
-            vector = np.frombuffer(row["embedding"], dtype=np.float32)
-            if vector.size == dim:
-                matrix[index] = vector
-
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    norms[norms == 0] = 1.0
-    matrix /= norms
-
     texts = [row["text"] for row in rows]
+    chunk_ids = [row["id"] for row in rows]
     metas = []
     for row in rows:
         try:
@@ -133,7 +125,7 @@ def _build(kb_id: str, version: int) -> KBIndex:
         version=version,
         size=len(rows),
         dim=dim,
-        chunk_ids=[row["id"] for row in rows],
+        chunk_ids=chunk_ids,
         texts=texts,
         doc_ids=[row["doc_id"] for row in rows],
         doc_names=[row["doc_name"] for row in rows],
@@ -145,8 +137,8 @@ def _build(kb_id: str, version: int) -> KBIndex:
         metas=metas,
         parent_ids=[row["parent_id"] for row in rows],
         parent_texts=[row["parent_text"] for row in rows],
-        matrix=matrix,
         bm25=BM25Index(texts),
+        id_index={chunk_id: position for position, chunk_id in enumerate(chunk_ids)},
     )
 
 
@@ -300,13 +292,18 @@ def retrieve(
             rerank_warning = warning
             logger.warning("reranker self-test failed, falling back to hybrid ranking: %s", warning)
 
-    vector_scores = index.matrix @ query_vector
-    keyword_scores = index.bm25.scores(query)
-
     recall_limit = max(top_k, get_settings().rerank_candidates) if reranker else max(top_k * 4, 40)
     recall_limit = min(recall_limit, index.size)
 
-    vector_ranked = _top_indices(vector_scores, recall_limit)
+    vector_hits = get_vector_store().query(kb_id, query_vector, recall_limit)
+    vector_scores = {chunk_id: score for chunk_id, score in vector_hits}
+    vector_ranked = [
+        (index.id_index[chunk_id], score)
+        for chunk_id, score in vector_hits
+        if chunk_id in index.id_index
+    ]
+
+    keyword_scores = index.bm25.scores(query)
     keyword_ranked = _top_indices(keyword_scores, recall_limit)
 
     if mode == "vector":
@@ -326,9 +323,10 @@ def retrieve(
 
     hits: list[dict] = []
     for i, score in candidates:
+        chunk_id = index.chunk_ids[i]
         hits.append(
             {
-                "chunk_id": index.chunk_ids[i],
+                "chunk_id": chunk_id,
                 "doc_id": index.doc_ids[i],
                 "doc_name": index.doc_names[i],
                 "ordinal": index.ordinals[i],
@@ -342,7 +340,7 @@ def retrieve(
                 "end_offset": index.ends[i],
                 "score": float(fused.get(i, score)),
                 "scores": {
-                    "vector": float(vector_scores[i]),
+                    "vector": float(vector_scores.get(chunk_id, 0.0)),
                     "keyword": float(keyword_scores[i]),
                     "fused": float(fused.get(i, score)),
                 },

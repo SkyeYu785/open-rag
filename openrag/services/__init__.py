@@ -12,6 +12,7 @@ from . import (
     retrieval,
     text,
     tokens,
+    vector_store,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "retrieval",
     "text",
     "tokens",
+    "vector_store",
 ]

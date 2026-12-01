@@ -16,6 +16,7 @@ from .chunking import Chunk, chunk_sections
 from .embedding import get_embedder
 from .parsing import ParseError, parse_file
 from .tokens import count_tokens
+from .vector_store import VectorRecord, get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -73,18 +74,37 @@ def process_document(doc_id: str) -> None:
         matrix = embedder.embed_documents([chunk.text for chunk in children])
         if len(matrix) != len(children):
             raise RuntimeError("embedding 返回的向量数量与分块数量不一致")
-        child_rows = [            _chunk_row(
-                uuid.uuid4().hex,
-                kb_id,
-                doc_id,
-                ordinal,
-                chunk,
-                embedding=matrix[ordinal],
-                signature=embedder.signature,
-                parent_id=parent_ids.get(chunk.parent_key or ""),
+        child_rows = []
+        vector_records: list[VectorRecord] = []
+        for ordinal, chunk in enumerate(children):
+            chunk_id = uuid.uuid4().hex
+            parent_id = parent_ids.get(chunk.parent_key or "")
+            child_rows.append(
+                _chunk_row(
+                    chunk_id,
+                    kb_id,
+                    doc_id,
+                    ordinal,
+                    chunk,
+                    embedding=matrix[ordinal],
+                    signature=embedder.signature,
+                    parent_id=parent_id,
+                )
             )
-            for ordinal, chunk in enumerate(children)
-        ]
+            vector_records.append(
+                VectorRecord(
+                    id=chunk_id,
+                    text=chunk.text,
+                    embedding=matrix[ordinal],
+                    metadata={
+                        "kb_id": kb_id,
+                        "doc_id": doc_id,
+                        "parent_id": parent_id or "",
+                        "page": chunk.page or 0,
+                        "ordinal": ordinal,
+                    },
+                )
+            )
 
         quality = _quality_report(parsed, children)
 
@@ -120,8 +140,15 @@ def process_document(doc_id: str) -> None:
             )
 
         retrieval.invalidate(kb_id)
+        store = get_vector_store()
+        store.delete(kb_id, doc_id)
+        store.upsert(vector_records)
         logger.info(
-            "indexed %s: %d parents, %d children", document["name"], len(parents), len(children)
+            "indexed %s: %d parents, %d children (vectors: %s)",
+            document["name"],
+            len(parents),
+            len(children),
+            store.name,
         )
 
     except Exception as exc:  # noqa: BLE001 - surfaced to the UI through documents.error
@@ -204,4 +231,8 @@ def delete_document(doc_id: str) -> bool:
     db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     db.bump_kb_version(document["kb_id"])
     retrieval.invalidate(document["kb_id"])
+    try:
+        get_vector_store().delete(document["kb_id"], doc_id)
+    except Exception as exc:  # noqa: BLE001 - orphan vectors are ignored by retrieval
+        logger.warning("could not delete vectors for %s: %s", doc_id, exc)
     return True
