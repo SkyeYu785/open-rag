@@ -427,7 +427,12 @@ def is_table_continuation(
     )
 
 
-def _split_trailing_caption(text: str) -> tuple[str, str]:
+_CAPTION_NUMBERING = re.compile(
+    r"^(\(?\d+(?:\.\d+)*[\.、\)]?|[一二三四五六七八九十百]+、|第[0-9一二三四五六七八九十百]+[章节])"
+)
+
+
+def _split_trailing_caption(text: str, headings: dict[str, int] | None = None) -> tuple[str, str]:
     """Split a short trailing line (table caption / unit note) off a text block."""
     lines = text.rstrip().split("\n")
     if not lines:
@@ -438,6 +443,10 @@ def _split_trailing_caption(text: str) -> tuple[str, str]:
     if last.endswith(("。", "！", "？", "；", "!", "?", ";", "，", ",")):
         return text, ""
     if last.startswith(("-", "•", "·", "*", ">", "#")):
+        return text, ""
+    if _CAPTION_NUMBERING.match(last):
+        return text, ""  # a section heading, not a caption
+    if headings and heading_key(last) in headings:
         return text, ""
     body = "\n".join(lines[:-1]).strip()
     return body, last
@@ -523,7 +532,7 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
         previous = flat[index - 1]
         if previous["kind"] != "text":
             continue
-        body, caption = _split_trailing_caption(previous["payload"])
+        body, caption = _split_trailing_caption(previous["payload"], previous.get("headings"))
         if caption:
             previous["payload"] = body
             captions[index] = caption
