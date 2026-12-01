@@ -26,6 +26,11 @@ _LIST_START_RE = re.compile(
 )
 _HEADING_MAX_LEN = 40
 
+_NUMBERED_HEADING_RE = re.compile(
+    r"^([一二三四五六七八九十百]+、|第[一二三四五六七八九十百0-9]+[章节]|\d+(?:\.\d+)*[\s、.])"
+)
+_CAPTION_END = ("。", "！", "？", "；", "!", "?", ";", "，", ",")
+
 
 def clean_text(text: str) -> str:
     """Map control characters to spaces and repair compatibility glyphs."""
@@ -48,14 +53,16 @@ def _ends_paragraph(previous: str) -> bool:
     return bool(_HEADING_RE.match(previous)) and len(previous) <= _HEADING_MAX_LEN
 
 
-def reflow(text: str) -> str:
+def reflow(text: str, headings: dict[str, int] | None = None) -> str:
     """Join soft line breaks back into paragraphs.
 
     A trailing space before the newline marks a real paragraph / table-row
-    break (it survives from the PDF's word spacing), so those are kept.
+    break (it survives from the PDF's word spacing), so those are kept. Lines
+    present in ``headings`` (font-size detection) always stay on their own line.
     """
     lines: list[str] = []
     last_hard = True  # trailing space of the previous line marks a paragraph end
+    last_heading_level = 0
 
     for raw_line in text.split("\n"):
         hard = raw_line != raw_line.rstrip()
@@ -64,8 +71,35 @@ def reflow(text: str) -> str:
             if lines and lines[-1]:
                 lines.append("")
             last_hard = True
+            last_heading_level = 0
             continue
 
+        level = 0
+        if headings:
+            level = headings.get(heading_key(line), 0)
+        if level:
+            if (
+                last_heading_level == level
+                and lines
+                and lines[-1]
+                and len(line) <= 8
+                and len(lines[-1]) <= 30
+            ):
+                lines[-1] += line  # title split across visual lines
+            else:
+                if lines and lines[-1]:
+                    lines.append("")
+                lines.append(line)
+            last_hard = True
+            last_heading_level = level
+            continue
+
+        if last_heading_level and len(line) <= 6 and line[-1] in "）)】]》」" and lines and lines[-1]:
+            lines[-1] += line  # e.g. the "版）" tail of a wrapped title
+            last_hard = True
+            continue
+
+        last_heading_level = 0
         if (
             lines
             and lines[-1]
@@ -138,3 +172,43 @@ def strip_boilerplate(text: str, boilerplate: set[str]) -> tuple[str, int]:
             continue
         kept.append(line)
     return "\n".join(kept).strip(), removed
+
+
+def mark_headings(text: str, headings: dict[str, int] | None = None) -> str:
+    """Prefix heading lines with ``#`` so the chunker can use them as boundaries.
+
+    Two sources: font-size detection done by the PDF parser (``headings`` maps a
+    normalized line to a level) and explicit numbering like ``一、`` / ``1.2``.
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            out.append("")
+            continue
+
+        level = 0
+        match = None
+        if len(stripped) <= 40 and not stripped.endswith(_CAPTION_END):
+            match = _NUMBERED_HEADING_RE.match(stripped)
+        if match:
+            level = 1 + stripped[: len(match.group(1))].count(".")
+        elif headings:
+            level = headings.get(heading_key(stripped), 0)
+
+        if level:
+            out.append("#" * min(level, 6) + " " + stripped)
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+_NUMBERING_PREFIX = re.compile(
+    r"^(\(?\d+(?:\.\d+)*[\.、\)]?|[一二三四五六七八九十百]+、|第[0-9一二三四五六七八九十百]+[章节])"
+)
+
+
+def heading_key(text: str) -> str:
+    """Normalize a heading line for matching (drop spaces and list numbering)."""
+    compact = "".join(text.split())
+    return _NUMBERING_PREFIX.sub("", compact, count=1)

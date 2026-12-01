@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from openrag.services.pdf_text import clean_text, detect_boilerplate, reflow, strip_boilerplate
+from openrag.services.pdf_text import (
+    clean_text,
+    detect_boilerplate,
+    heading_key,
+    mark_headings,
+    reflow,
+    strip_boilerplate,
+)
 from openrag.services.text import normalize
 
 
@@ -58,4 +65,28 @@ def test_boilerplate_stripping_removes_headers_and_page_numbers():
     assert "3" not in cleaned
     assert "正文内容。" in cleaned
     assert removed == 2
+
+
+def test_heading_key_drops_numbering():
+    assert heading_key("1.2 语料定位") == "语料定位"
+    assert heading_key("一、概述") == "概述"
+    assert heading_key("第 3 章 制度") == "制度"
+
+
+def test_mark_headings_uses_numbering_and_font_levels():
+    marked = mark_headings("一、概述\n正文。\n1.2 细节\n内容。")
+    assert marked.startswith("# 一、概述")
+    assert "## 1.2 细节" in marked
+
+    marked = mark_headings("标题\n正文。", {"标题": 2})
+    assert marked.startswith("## 标题")
+
+
+def test_reflow_keeps_detected_headings_on_their_own_line():
+    raw = clean_text("标题\n正文第一句\n继续。")
+    flowed = reflow(raw, {"标题": 1})
+
+    assert flowed.split("\n")[0] == "标题"
+    assert "标题正文" not in flowed
+
 

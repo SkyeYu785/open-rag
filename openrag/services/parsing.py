@@ -22,10 +22,18 @@ from email.parser import BytesParser
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Iterator
+from collections import Counter
 
 from ..config import get_settings
 from .document import Block, Page, ParsedDocument, Section, Table, blocks_from_sections
-from .pdf_text import clean_text, detect_boilerplate, reflow, strip_boilerplate
+from .pdf_text import (
+    clean_text,
+    detect_boilerplate,
+    heading_key,
+    mark_headings,
+    reflow,
+    strip_boilerplate,
+)
 from .text import join_inline, normalize
 
 logger = logging.getLogger(__name__)
@@ -63,6 +71,7 @@ def register_parser(spec: ParserSpec) -> ParserSpec:
 
 def detect_extension(path: Path) -> str:
     """Sniff the real format from file content, falling back to the suffix."""
+    path = Path(path)
     suffix = path.suffix.lower()
     try:
         head = path.open("rb").read(512)
@@ -96,6 +105,7 @@ def detect_extension(path: Path) -> str:
 
 
 def parse_file(path: Path, ext: str | None = None) -> ParsedDocument:
+    path = Path(path)
     suffix = detect_extension(path)
     spec = _EXT_TO_SPEC.get(suffix)
     if spec is None and ext:
@@ -230,14 +240,44 @@ def _parse_pdf(path: Path) -> ParsedDocument:
     return _parse_pdf_pypdf(path)
 
 
-def _page_region_text(page, top: float, bottom: float, width: float) -> str:
+def _page_region_text(
+    page, top: float, bottom: float, width: float, headings: dict[str, int] | None = None
+) -> str:
     if bottom - top < 2:
         return ""
     try:
         raw = page.crop((0, top, width, bottom)).extract_text() or ""
     except Exception:  # noqa: BLE001 - keep the rest of the page
         return ""
-    return normalize(reflow(clean_text(raw)))
+    return normalize(mark_headings(reflow(clean_text(raw), headings), headings))
+
+
+def _page_headings(page) -> dict[str, int]:
+    """Detect heading lines by font size (normalized line text -> level)."""
+    try:
+        words = page.extract_words(extra_attrs=["size"])
+    except Exception:  # noqa: BLE001
+        return {}
+    if not words:
+        return {}
+
+    sizes = Counter(round(float(word["size"])) for word in words)
+    body = sizes.most_common(1)[0][0]
+    lines: dict[int, list] = {}
+    for word in words:
+        lines.setdefault(round(float(word["top"]) / 3), []).append(word)
+
+    headings: dict[str, int] = {}
+    for group in lines.values():
+        plain = "".join("".join(str(word["text"]) for word in group).split())
+        if not (4 <= len(plain) <= 40):
+            continue
+        if plain[0] in "）】》」、，。；：":
+            continue
+        size = max(round(float(word["size"])) for word in group)
+        if size >= body * 1.25:
+            headings[heading_key(plain)] = 1 if size >= body * 1.8 else 2
+    return headings
 
 
 def _pdf_cell_text(cell: str) -> str:
@@ -269,9 +309,23 @@ def _pdfplumber_table(table, title: str) -> Table | None:
 
 def _find_tables(page) -> list:
     """Ruled tables first; fall back to whitespace-aligned tables."""
-    tables = page.find_tables()
-    if tables:
-        return tables
+    width = float(page.width)
+    height = float(page.height)
+
+    def plausible(table) -> bool:
+        try:
+            x0, top, x1, bottom = (float(value) for value in table.bbox)
+        except Exception:  # noqa: BLE001
+            return False
+        if top < -2 or bottom > height + 2 or x1 < -2 or x0 > width + 2:
+            return False
+        if bottom - top > height * 0.85:  # a "table" covering the whole page is a stray line
+            return False
+        return bottom - top >= 15 and x1 - x0 >= 40
+
+    ruled = [table for table in page.find_tables() if plausible(table)]
+    if ruled:
+        return ruled
     if not get_settings().pdf_table_fallback:
         return []
 
@@ -282,22 +336,24 @@ def _find_tables(page) -> list:
     except Exception:  # noqa: BLE001
         return []
 
-    plausible = []
+    good = []
     for table in candidates:
+        if not plausible(table):
+            continue
         try:
             rows = table.extract()
         except Exception:  # noqa: BLE001
             continue
         if not rows or len(rows) < 2:
             continue
-        width = max(len(row) for row in rows)
-        if width < 2:
+        columns = max(len(row) for row in rows)
+        if columns < 2:
             continue
         filled = sum(1 for row in rows for cell in row if cell and str(cell).strip())
-        if filled / (len(rows) * width) < 0.4:
+        if filled / (len(rows) * columns) < 0.4:
             continue
-        plausible.append(table)
-    return plausible
+        good.append(table)
+    return good
 
 
 def _same_row(row: list[str], headers: list[str]) -> bool:
@@ -319,46 +375,102 @@ def is_table_continuation(
     )
 
 
+def _split_trailing_caption(text: str) -> tuple[str, str]:
+    """Split a short trailing line (table caption / unit note) off a text block."""
+    lines = text.rstrip().split("\n")
+    if not lines:
+        return text, ""
+    last = lines[-1].strip()
+    if not (2 <= len(last) <= 40):
+        return text, ""
+    if last.endswith(("。", "！", "？", "；", "!", "?", ";", "，", ",")):
+        return text, ""
+    if last.startswith(("-", "•", "·", "*", ">", "#")):
+        return text, ""
+    body = "\n".join(lines[:-1]).strip()
+    return body, last
+
+
 def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
     import pdfplumber
 
     settings = get_settings()
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
-    pages: list[tuple[int, float, list[tuple[str, tuple[float, float, float, float], Any]]]] = []
+    flat: list[dict[str, Any]] = []
     empty_pages = 0
     with pdfplumber.open(str(path)) as pdf:
         page_count = len(pdf.pages)
         for number, page in enumerate(pdf.pages, start=1):
             width = float(page.width)
             height = float(page.height)
+            headings = _page_headings(page)
             tables = sorted(_find_tables(page), key=lambda item: float(item.bbox[1]))
-            items: list[tuple[str, tuple[float, float, float, float], Any]] = []
             cursor = 0.0
+            used = False
 
             for table in tables:
                 bbox = tuple(float(value) for value in table.bbox)
                 top = max(0.0, bbox[1])
                 bottom = min(height, bbox[3])
                 if top > cursor:
-                    text = _page_region_text(page, cursor, top, width)
+                    text = _page_region_text(page, cursor, top, width, headings)
                     if text:
-                        items.append(("text", (0.0, cursor, width, top), text))
+                        flat.append(
+                            {
+                                "page": number,
+                                "height": height,
+                                "kind": "text",
+                                "bbox": (0.0, cursor, width, top),
+                                "payload": text,
+                            }
+                        )
+                        used = True
                 parsed = _pdfplumber_table(table, "")
                 if parsed is not None and parsed.rows:
-                    items.append(("table", bbox, parsed))
+                    flat.append(
+                        {
+                            "page": number,
+                            "height": height,
+                            "kind": "table",
+                            "bbox": bbox,
+                            "payload": parsed,
+                        }
+                    )
+                    used = True
                 cursor = max(cursor, bottom)
 
             if cursor < height:
-                text = _page_region_text(page, cursor, height, width)
+                text = _page_region_text(page, cursor, height, width, headings)
                 if text:
-                    items.append(("text", (0.0, cursor, width, height), text))
+                    flat.append(
+                        {
+                            "page": number,
+                            "height": height,
+                            "kind": "text",
+                            "bbox": (0.0, cursor, width, height),
+                            "payload": text,
+                        }
+                    )
+                    used = True
 
-            if not items:
+            if not used:
                 empty_pages += 1
-            pages.append((number, height, items))
 
-    texts = [item[2] for _, _, items in pages for item in items if item[0] == "text"]
+    # a short line right before a table is usually its caption or unit note
+    captions: dict[int, str] = {}
+    for index, item in enumerate(flat):
+        if item["kind"] != "table" or index == 0:
+            continue
+        previous = flat[index - 1]
+        if previous["kind"] != "text":
+            continue
+        body, caption = _split_trailing_caption(previous["payload"])
+        if caption:
+            previous["payload"] = body
+            captions[index] = caption
+
+    texts = [item["payload"] for item in flat if item["kind"] == "text"]
     boilerplate = detect_boilerplate(texts, page_count) if settings.strip_boilerplate else set()
 
     sections: list[Section] = []
@@ -367,41 +479,44 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
     continuations = 0
     last_table: dict[str, Any] | None = None
 
-    for number, height, items in pages:
-        for kind, bbox, payload in items:
-            if kind == "text":
-                text, removed = strip_boilerplate(payload, boilerplate)
-                removed_lines += removed
-                if text:
-                    sections.append(Section(text=normalize(text), page=number, bbox=bbox))
-                continue
+    for index, item in enumerate(flat):
+        if item["kind"] == "text":
+            text, removed = strip_boilerplate(item["payload"], boilerplate)
+            removed_lines += removed
+            if text:
+                sections.append(Section(text=text, page=item["page"], bbox=item["bbox"]))
+            continue
 
-            table: Table = payload
-            table_index += 1
-            continued = is_table_continuation(
-                last_table, number, bbox[1], len(table.headers)
-            )
-            if continued and last_table is not None:
-                continuations += 1
-                if table.rows and _same_row(table.rows[0], last_table["headers"]):
-                    table.rows = table.rows[1:]
-                table.headers = list(last_table["headers"])
-                table.title = f"{last_table['title']}（续）"
-            else:
-                table.title = f"表格 {table_index}"
+        table: Table = item["payload"]
+        table_index += 1
+        continued = is_table_continuation(
+            last_table, item["page"], item["bbox"][1], len(table.headers)
+        )
+        caption = captions.get(index)
 
-            if not table.rows:
-                continue
+        if continued and last_table is not None:
+            continuations += 1
+            if table.rows and _same_row(table.rows[0], last_table["headers"]):
+                table.rows = table.rows[1:]
+            table.headers = list(last_table["headers"])
+            table.title = f"{last_table['title']}（续）"
+        elif caption:
+            table.title = caption
+        else:
+            table.title = f"表格 {table_index}"
 
-            sections.append(Section(table=table, page=number, bbox=bbox))
-            last_table = {
-                "page": number,
-                "bottom": bbox[3],
-                "height": height,
-                "columns": len(table.headers),
-                "headers": list(table.headers),
-                "title": table.title,
-            }
+        if not table.rows:
+            continue
+
+        sections.append(Section(table=table, page=item["page"], bbox=item["bbox"]))
+        last_table = {
+            "page": item["page"],
+            "bottom": item["bbox"][3],
+            "height": item["height"],
+            "columns": len(table.headers),
+            "headers": list(table.headers),
+            "title": table.title,
+        }
 
     if not sections:
         raise ParseError("没有从 PDF 中提取到文本，可能是扫描件（当前版本不支持 OCR）")
@@ -438,7 +553,7 @@ def _parse_pdf_pypdf(path: Path) -> ParsedDocument:
             raw = page.extract_text() or ""
         except Exception:
             raw = ""
-        text = normalize(reflow(clean_text(raw)))
+        text = normalize(mark_headings(reflow(clean_text(raw))))
         if text:
             page_texts.append((number, text))
         else:
