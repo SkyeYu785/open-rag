@@ -240,16 +240,67 @@ def _parse_pdf(path: Path) -> ParsedDocument:
     return _parse_pdf_pypdf(path)
 
 
-def _page_region_text(
-    page, top: float, bottom: float, width: float, headings: dict[str, int] | None = None
-) -> str:
+def _page_region_raw(page, top: float, bottom: float, width: float, gap: float | None) -> str:
+    """Raw text of a page region (cleaned, not reflowed).
+
+    Two-column pages are read column by column so the text does not interleave.
+    """
     if bottom - top < 2:
         return ""
     try:
-        raw = page.crop((0, top, width, bottom)).extract_text() or ""
+        if gap:
+            left = page.crop((0, top, gap, bottom)).extract_text() or ""
+            right = page.crop((gap, top, width, bottom)).extract_text() or ""
+            raw = f"{left}\n\n{right}"
+        else:
+            raw = page.crop((0, top, width, bottom)).extract_text() or ""
     except Exception:  # noqa: BLE001 - keep the rest of the page
         return ""
-    return normalize(mark_headings(reflow(clean_text(raw), headings), headings))
+    return clean_text(raw)
+
+
+def _page_columns(page) -> float | None:
+    """Return the gutter x position when the page is a two-column layout.
+
+    Two columns leave a vertical band in the body with no words at all. Long
+    lines in a single-column layout cover the full width, so the band is absent.
+    """
+    try:
+        words = page.extract_words()
+    except Exception:  # noqa: BLE001
+        return None
+    if not words:
+        return None
+
+    height = float(page.height)
+    width = float(page.width)
+    body = [word for word in words if height * 0.08 < float(word["top"]) < height * 0.92]
+    if not body:
+        return None
+
+    intervals = sorted((float(word["x0"]), float(word["x1"])) for word in body)
+    merged: list[tuple[float, float]] = []
+    for x0, x1 in intervals:
+        if merged and x0 <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], x1))
+        else:
+            merged.append((x0, x1))
+
+    gaps = [
+        (merged[index][1], merged[index + 1][0])
+        for index in range(len(merged) - 1)
+        if merged[index + 1][0] - merged[index][1] >= 12
+        and width * 0.3 < (merged[index][1] + merged[index + 1][0]) / 2 < width * 0.7
+    ]
+    if len(gaps) != 1:
+        return None
+
+    gap_start, gap_end = gaps[0]
+    left = sum(1 for word in body if word["x1"] <= gap_start + 1)
+    right = sum(1 for word in body if word["x0"] >= gap_end - 1)
+    if left < max(5, len(body) * 0.2) or right < max(5, len(body) * 0.2):
+        return None
+    return (gap_start + gap_end) / 2
 
 
 def _page_headings(page) -> dict[str, int]:
@@ -307,7 +358,7 @@ def _pdfplumber_table(table, title: str) -> Table | None:
     return parsed
 
 
-def _find_tables(page) -> list:
+def _find_tables(page, two_column: bool = False) -> list:
     """Ruled tables first; fall back to whitespace-aligned tables."""
     width = float(page.width)
     height = float(page.height)
@@ -326,7 +377,8 @@ def _find_tables(page) -> list:
     ruled = [table for table in page.find_tables() if plausible(table)]
     if ruled:
         return ruled
-    if not get_settings().pdf_table_fallback:
+    if two_column or not get_settings().pdf_table_fallback:
+        # a column layout looks like a borderless table to the text strategy
         return []
 
     try:
@@ -405,7 +457,10 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
             width = float(page.width)
             height = float(page.height)
             headings = _page_headings(page)
-            tables = sorted(_find_tables(page), key=lambda item: float(item.bbox[1]))
+            gap = _page_columns(page)
+            tables = sorted(
+                _find_tables(page, gap is not None), key=lambda item: float(item.bbox[1])
+            )
             cursor = 0.0
             used = False
 
@@ -414,7 +469,7 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
                 top = max(0.0, bbox[1])
                 bottom = min(height, bbox[3])
                 if top > cursor:
-                    text = _page_region_text(page, cursor, top, width, headings)
+                    text = _page_region_raw(page, cursor, top, width, gap)
                     if text:
                         flat.append(
                             {
@@ -423,6 +478,7 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
                                 "kind": "text",
                                 "bbox": (0.0, cursor, width, top),
                                 "payload": text,
+                                "headings": headings,
                             }
                         )
                         used = True
@@ -435,13 +491,14 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
                             "kind": "table",
                             "bbox": bbox,
                             "payload": parsed,
+                            "headings": headings,
                         }
                     )
                     used = True
                 cursor = max(cursor, bottom)
 
             if cursor < height:
-                text = _page_region_text(page, cursor, height, width, headings)
+                text = _page_region_raw(page, cursor, height, width, gap)
                 if text:
                     flat.append(
                         {
@@ -450,6 +507,7 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
                             "kind": "text",
                             "bbox": (0.0, cursor, width, height),
                             "payload": text,
+                            "headings": headings,
                         }
                     )
                     used = True
@@ -484,7 +542,10 @@ def _parse_pdf_pdfplumber(path: Path) -> ParsedDocument:
             text, removed = strip_boilerplate(item["payload"], boilerplate)
             removed_lines += removed
             if text:
-                sections.append(Section(text=text, page=item["page"], bbox=item["bbox"]))
+                headings = item.get("headings")
+                text = normalize(mark_headings(reflow(text, headings), headings))
+                if text:
+                    sections.append(Section(text=text, page=item["page"], bbox=item["bbox"]))
             continue
 
         table: Table = item["payload"]
@@ -604,12 +665,8 @@ def _iter_docx_blocks(document) -> Iterator[Any]:
 def _docx_table(table, title: str) -> Table | None:
     rows: list[list[str]] = []
     for row in table.rows:
-        cells: list[str] = []
-        for cell in row.cells:
-            text = " ".join(cell.text.split())
-            # merged cells are reported once per spanned column
-            if not cells or cells[-1] != text:
-                cells.append(text)
+        # keep merged cells as duplicated values: dropping them shifts columns
+        cells = [" ".join(cell.text.split()) for cell in row.cells]
         if any(cells):
             rows.append(cells)
 
@@ -682,9 +739,19 @@ def _parse_xlsx(path: Path) -> ParsedDocument:
                     cells.pop()
                 if any(cells):
                     rows.append(cells)
-            table = _split_header(rows, f"{sheet.title}列")
+
+            if not rows:
+                continue
+
+            # a merged single-cell title row above the real header is common
+            header_index = next(
+                (i for i, row in enumerate(rows) if sum(1 for cell in row if cell) >= 2),
+                0,
+            )
+            title = "；".join(cell for row in rows[:header_index] for cell in row if cell)
+            table = _split_header(rows[header_index:], f"{sheet.title}列")
             if table is not None:
-                table.title = f"工作表 {sheet.title}"
+                table.title = f"工作表 {sheet.title}" + (f"：{title}" if title else "")
                 sections.append(Section(table=table))
     finally:
         workbook.close()
@@ -699,11 +766,7 @@ def _parse_xlsx(path: Path) -> ParsedDocument:
 def _pptx_table(table, title: str) -> Table | None:
     rows: list[list[str]] = []
     for row in table.rows:
-        cells: list[str] = []
-        for cell in row.cells:
-            text = " ".join(cell.text.split())
-            if not cells or cells[-1] != text:
-                cells.append(text)
+        cells = [" ".join(cell.text.split()) for cell in row.cells]
         if any(cells):
             rows.append(cells)
 

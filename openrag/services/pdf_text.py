@@ -15,7 +15,7 @@ from collections import Counter
 
 from .text import CONTROL_RE, map_compat
 
-_SENTENCE_END = "。！？!?；;"
+_SENTENCE_END = "。！？!?；;."
 _HEADING_RE = re.compile(
     r"^(\d+(\.\d+){0,3}[\s、.]|第[一二三四五六七八九十百0-9]+[章节条]"
     r"|[一二三四五六七八九十]+、|[（(][一二三四五六七八九十0-9]+[）)])"
@@ -42,9 +42,11 @@ def clean_text(text: str) -> str:
 def _join_lines(previous: str, line: str) -> str:
     if previous.endswith("-") and line[:1].isascii() and line[:1].islower():
         return previous[:-1] + line
-    latin_previous = previous[-1:].isascii() and previous[-1:].isalnum()
-    latin_next = line[:1].isascii() and line[:1].isalnum()
-    return previous + (" " if latin_previous and latin_next else "") + line
+    if previous[-1:] in "([{/" or line[:1] in ".,;:!?)]}%/":
+        return previous + line
+    if previous[-1:].isascii() or line[:1].isascii():
+        return previous + " " + line
+    return previous + line
 
 
 def _ends_paragraph(previous: str) -> bool:
@@ -124,8 +126,10 @@ _PAGE_NUMBER_RE = re.compile(
     r"^("
     r"第\s*\d{1,4}\s*页(\s*[/／]\s*共?\s*\d{1,4}\s*页)?"
     r"|\d{1,4}\s*[/／]\s*\d{1,4}"
+    r"|page\s*\d{1,4}(\s*(of|/)\s*\d{1,4})?"
     r"|[-—–]?\s*\d{1,4}\s*[-—–]?"
-    r")$"
+    r")$",
+    re.IGNORECASE,
 )
 
 

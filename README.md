@@ -273,6 +273,25 @@ for page in document.to_pages():
 
 PDF 的 `bbox` 来自 pdfplumber 的区域/表格坐标，后续做引用高亮、多栏合并时可以直接用；Office 文档没有坐标，`bbox` 为 `None`。
 
+### P0 测试文档
+
+仓库不提交二进制测试文件，用脚本现场生成：
+
+```bash
+python scripts/make_test_docs.py --out testdata/p0
+```
+
+| 文件 | 验证点 |
+| --- | --- |
+| `scanned.pdf` | 无文本层 → 明确报「可能是扫描件」，不返回空结果 |
+| `two_column.pdf` | 双栏阅读顺序，左右列不得交错 |
+| `header_footer.pdf` | 页眉、页脚、斜向水印、页码去除 |
+| `merged_cells.docx` | 横/纵向合并单元格不丢列 |
+| `multi_sheet.xlsx` | 多 sheet、空单元格、合并标题行 |
+| `faq.docx` | 问答对必须落在同一个分块 |
+
+`pytest tests/test_p0_documents.py` 会现场生成这些文件并断言上述行为。
+
 ### 解析质量报告
 
 每份文档入库后都会生成 `quality` 元数据（API 和 UI 都可见）：
