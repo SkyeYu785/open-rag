@@ -83,6 +83,16 @@ def health_alias() -> dict:
     return health()
 
 
+@app.get("/v1/models", include_in_schema=False)
+def models_alias() -> dict:
+    """Minimal OpenAI-compatible model list for probes and clients."""
+    model = settings.llm_model
+    return {
+        "object": "list",
+        "data": [{"id": model, "object": "model", "owned_by": "open-rag"}],
+    }
+
+
 for router in (
     knowledge_bases.router,
     documents.router,

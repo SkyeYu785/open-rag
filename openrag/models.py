@@ -220,6 +220,7 @@ class AnswerResponse(BaseModel):
     answer: str
     refused: bool = False
     grounded: bool = False
+    retried: bool = False
     citations: list[AnswerCitation] = Field(default_factory=list)
     model: str | None = None
     total_chunks: int = 0

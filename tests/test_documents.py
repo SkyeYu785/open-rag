@@ -11,6 +11,14 @@ def test_health(client):
     assert payload["embedding"]["provider"] == "hash"
 
 
+def test_probe_aliases(client):
+    assert client.get("/health").json()["status"] == "ok"
+
+    models = client.get("/v1/models").json()
+    assert models["object"] == "list"
+    assert models["data"][0]["object"] == "model"
+
+
 def test_knowledge_base_crud(client, kb):
     listing = client.get("/v1/knowledge-bases").json()
     assert [item["name"] for item in listing] == ["设备手册"]

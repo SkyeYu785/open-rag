@@ -84,6 +84,40 @@ def test_retry_guard_rejects_computed_numbers():
     assert not _retry_is_grounded("657人[1]", evidence, sources, "员工总人数")
 
 
+def test_retry_guard_accepts_table_bullets():
+    sources = "[表格 1]\n- 指标：毛利率；2024年度：60.4%；2023年度：57.8%；同比变动：+2.6个百分点"
+    evidence = "[表格 1] 指标：毛利率；2024年度：60.4%；2023年度：57.8%；同比变动：+2.6个百分点"
+
+    assert _retry_is_grounded("2023年毛利率是57.8%[1]", evidence, sources, "2023年毛利率")
+
+
+def test_retry_guard_rejects_wrong_subject():
+    sources = "全年研发人员净增87人，期末研发人员总数412人，占员工总数的38.4%。"
+    evidence = sources
+
+    assert not _retry_is_grounded("412人[1]", evidence, sources, "公司员工总人数")
+    assert _retry_is_grounded("412人[1]", evidence, sources, "2024年研发人员总数")
+
+
+def test_retry_guard_rejects_neighbouring_table_row():
+    sources = (
+        "指标：营业收入；2024年度：8.62亿元；2023年度：7.15亿元\n"
+        "指标：经营活动现金流净额；2024年度：1.12亿元；2023年度：0.74亿元"
+    )
+    revenue = "指标：营业收入；2024年度：8.62亿元；2023年度：7.15亿元"
+    cashflow = "指标：经营活动现金流净额；2024年度：1.12亿元；2023年度：0.74亿元"
+
+    assert not _retry_is_grounded("7.15亿元[1]", revenue, sources, "2023年经营活动现金流净额")
+    assert _retry_is_grounded("0.74亿元[1]", cashflow, sources, "2023年经营活动现金流净额")
+
+
+def test_retry_guard_accepts_share_answers():
+    sources = "按区域划分：华东区贡献收入3.36亿元（39.0%），华北区2.15亿元（24.9%）"
+    evidence = "按区域划分：华东区贡献收入3.36亿元（39.0%），华北区2.15亿元（24.9%）"
+
+    assert _retry_is_grounded("39.0%[1]", evidence, sources, "华东区收入占比")
+
+
 def test_answer_returns_503_when_llm_is_down(client, kb, monkeypatch):
     upload(client, kb["id"], "E-201.md", SAMPLE)
 

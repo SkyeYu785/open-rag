@@ -34,15 +34,17 @@ SYSTEM_PROMPT = """你是企业知识库问答助手。只能依据用户提供�
 REFUSAL_ANSWER = "根据现有资料无法回答。"
 
 RETRY_INSTRUCTION = """
-请先逐字摘出资料中能回答问题的原文句子，再给出答案。
+请先在资料中找到与问题所指指标名称对应的那一行（例如问毛利率就找“毛利率”行，问现金流就找“经营活动现金流净额”行，问订阅服务就找“订阅服务”行），不要引用其他指标的行。
+然后逐字引用该行作为证据，再给出答案。
 格式：
-证据：<原文句子>
+证据：<原文行>
 答案：<回答>[n]
-证据必须逐字来自资料，不得计算、换算或推断；如果资料没有直接给出答案，只输出：根据现有资料无法回答。"""
+证据必须逐字来自资料，不得计算、换算或推断；表格请逐行引用，不要合并表头与数据行。
+如果资料中确实没有该指标，只输出：根据现有资料无法回答。"""
 
 _NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _CITATION_STRIP_RE = re.compile(r"\[\d+\]")
-_COMPACT_RE = re.compile(r"[\s，。；：:、（）()\[\]【】<>《》]")
+_COMPACT_RE = re.compile(r"[\s，。；：:、（）()\[\]【】<>《》\-—•|]")
 
 
 def _compact(text: str) -> str:
@@ -64,11 +66,82 @@ def _extract_evidence(text: str) -> str:
     return match.group(1).strip().strip("<>《》") if match else ""
 
 
+_QUERY_STOP_RE = re.compile(
+    r"请问|请|是多少|多少|是什么|什么|如何|怎么样|怎么|为什么|哪家|哪个|哪些|哪里|在哪|是谁|"
+    r"公司|集团|的|呢|吗|[0-9]|[年月日]"
+)
+
+
+def _query_key(query: str) -> str:
+    """Strip question scaffolding and numbers, leaving the subject phrase."""
+    return _QUERY_STOP_RE.sub("", query).strip(" ，。？?！!：:")
+
+
+def _subject_matches(query: str, evidence: str) -> bool:
+    """Reject evidence whose subject differs from what the question asks.
+
+    This is what stops "员工总人数" from being answered with the R&D headcount
+    just because both contain a person count.
+    """
+    key = _query_key(query)
+    if not key:
+        return True
+    compact_evidence = _compact(evidence)
+    if key in compact_evidence:
+        return True
+    if ("占比" in query or "比例" in query) and re.search(r"\d+(?:\.\d+)?\s*[%％]", evidence):
+        return True
+    grams = _bigrams(key)
+    if not grams:
+        return True
+    evidence_grams = _bigrams(evidence)
+    return len(grams & evidence_grams) / len(grams) >= 0.6
+
+
 def _retry_is_grounded(candidate: str, evidence: str, sources: str, query: str) -> bool:
-    if not evidence or _compact(evidence) not in _compact(sources):
+    if not evidence or not _evidence_supported(evidence, sources):
+        return False
+    if not _subject_matches(query, evidence):
         return False
     allowed = _numbers(evidence) | _numbers(query)
     return _numbers(candidate) <= allowed
+
+
+def _bigrams(text: str) -> set[str]:
+    chars = "".join(ch for ch in _compact(text) if ch.isalnum())
+    if len(chars) <= 1:
+        return {chars} if chars else set()
+    return {chars[i : i + 2] for i in range(len(chars) - 1)}
+
+
+def _evidence_supported(evidence: str, sources: str) -> bool:
+    """Accept verbatim quotes, but tolerate table rows the model re-flowed.
+
+    Small models often rewrite ``指标 | 2024年度 | 2023年度`` as
+    ``[表格 1] 指标：毛利率；2024年度：…``. Requiring a byte-exact substring
+    throws those away, so fall back to checking each fragment's label and
+    all of its numbers against the sources.
+    """
+    compact_evidence = _compact(evidence)
+    compact_sources = _compact(sources)
+    if compact_evidence and compact_evidence in compact_sources:
+        return True
+    if not _numbers(evidence) <= _numbers(sources):
+        return False
+
+    source_bigrams = _bigrams(sources)
+    for fragment in re.split(r"[；;，,。\n]+", evidence):
+        label = re.split(r"\d", re.sub(r"表格\s*\d*", "", fragment))[0]
+        label = _compact(label.replace("指标", ""))
+        if not label:
+            continue
+        if label in compact_sources:
+            continue
+        grams = _bigrams(label)
+        if grams and len(grams & source_bigrams) / len(grams) >= 0.6:
+            continue
+        return False
+    return True
 
 
 def _format_table_text(text: str) -> str:

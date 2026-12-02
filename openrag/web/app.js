@@ -696,6 +696,7 @@ async function runAnswer(event) {
           <span class="pill ${result.refused ? 'warn' : 'ok'}">
             ${result.refused ? '拒绝回答' : result.grounded ? '已引用' : '未引用'}
           </span>
+          ${result.retried ? '<span class="pill">二次抽取</span>' : ''}
           <span class="faint" style="font-size:12px">
             ${escapeHtml(result.model || 'LLM 未配置')} · ${Math.round(result.latency_ms)} ms
           </span>

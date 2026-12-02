@@ -185,6 +185,7 @@ curl -s -X POST localhost:8000/v1/answer \
   "answer": "2024年营业收入为8.62亿元，同比增长20.6%。[2]",
   "refused": false,
   "grounded": true,
+  "retried": false,
   "citations": [{"index": 2, "doc_name": "…", "page": 1, "score": 0.0317}],
   "llm_latency_ms": 640,
   "latency_ms": 966
@@ -195,6 +196,8 @@ curl -s -X POST localhost:8000/v1/answer \
 
 - 检索无结果 → 直接返回「根据现有资料无法回答」，不调用 LLM；
 - 模型判断资料不足 → `refused=true`，仍保留引用（便于审计）；
+- 第一次拒答时会做一次「指标行 + 逐字证据」重抽，成功则 `retried=true`；
+- 重抽结果要过证据、数字、主体三重校验，防止编造或答非所问；
 - 回答未标注 `[n]` → `grounded=false`，调用方可决定是否采信；
 - LLM 不可用 → HTTP 503，检索接口不受影响。
 
