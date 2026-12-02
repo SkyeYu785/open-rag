@@ -32,14 +32,13 @@ def _percentile(values: list[float], q: float) -> float:
     return float(np.percentile(np.asarray(values, dtype=np.float64), q))
 
 
-def _case_metrics(
+def _relevance(
     hits: list[dict],
     references: set[str],
     reference_chunks: set[str],
     keywords: list[str],
-    k: int,
-) -> tuple[dict, list[bool]]:
-    lowercase_keywords = [kw.strip().lower() for kw in keywords if kw and kw.strip()]
+) -> tuple[list[bool], list[float], int, list[str]]:
+    lowercase = [kw.strip().lower() for kw in keywords if kw and kw.strip()]
 
     # ``flags`` marks every chunk that touches the ground truth (used for hit/MRR
     # and for highlighting in the UI). ``gains`` counts each annotated unit only
@@ -55,13 +54,11 @@ def _case_metrics(
                 {("chunk", hit["chunk_id"])} if hit["chunk_id"] in reference_chunks else set()
             )
         else:
-            # judge what the generator would actually read: the matched child plus
-            # its parent context (small-to-big retrieval)
             text = (hit["text"] + "\n" + (hit.get("context") or "")).lower()
             units = set()
             if hit["doc_id"] in references:
                 units.add(("doc", hit["doc_id"]))
-            for keyword in lowercase_keywords:
+            for keyword in lowercase:
                 if keyword in text:
                     units.add(("keyword", keyword))
 
@@ -70,34 +67,82 @@ def _case_metrics(
         covered |= units
 
     if reference_chunks:
-        gold_count = len(reference_chunks)
-        retrieved_chunks = {hit["chunk_id"] for hit in hits}
-        recall = len(retrieved_chunks & reference_chunks) / gold_count
+        gold = len(reference_chunks)
     elif references:
-        gold_count = len(references)
-        retrieved_docs = {hit["doc_id"] for hit in hits}
-        recall = len(retrieved_docs & references) / gold_count
+        gold = len(references)
     else:
-        gold_count = len(lowercase_keywords)
-        joined = "\n".join(
-            hit["text"] + "\n" + (hit.get("context") or "") for hit in hits
-        ).lower()
-        recall = sum(1 for kw in lowercase_keywords if kw in joined) / max(gold_count, 1)
+        gold = len(lowercase)
+    return flags, gains, gold, lowercase
 
-    hit_at_k = 1.0 if any(flags) else 0.0
+
+def _metrics_at(
+    hits: list[dict],
+    flags: list[bool],
+    gains: list[float],
+    references: set[str],
+    reference_chunks: set[str],
+    keywords: list[str],
+    gold: int,
+    k: int,
+) -> dict:
+    subset_hits = hits[:k]
+    subset_flags = flags[:k]
+    subset_gains = gains[:k]
+
+    if reference_chunks:
+        retrieved = {hit["chunk_id"] for hit in subset_hits}
+        recall = len(retrieved & reference_chunks) / max(gold, 1)
+    elif references:
+        retrieved = {hit["doc_id"] for hit in subset_hits}
+        recall = len(retrieved & references) / max(gold, 1)
+    else:
+        joined = "\n".join(
+            hit["text"] + "\n" + (hit.get("context") or "") for hit in subset_hits
+        ).lower()
+        recall = sum(1 for kw in keywords if kw in joined) / max(gold, 1)
+
+    hit_at_k = 1.0 if any(subset_flags) else 0.0
 
     mrr = 0.0
-    for position, relevant in enumerate(flags, start=1):
+    for position, relevant in enumerate(subset_flags, start=1):
         if relevant:
             mrr = 1.0 / position
             break
 
-    dcg = sum(1.0 / math.log2(position + 1) for position, gain in enumerate(gains, start=1) if gain)
-    ideal = min(gold_count, k)
+    dcg = sum(
+        1.0 / math.log2(position + 1) for position, gain in enumerate(subset_gains, start=1) if gain
+    )
+    ideal = min(gold, k)
     idcg = sum(1.0 / math.log2(position + 1) for position in range(1, ideal + 1))
-    ndcg = dcg / idcg if idcg else 0.0
+    ndcg = min(dcg / idcg, 1.0) if idcg else 0.0
 
-    return {"hit": hit_at_k, "recall": recall, "mrr": mrr, "ndcg": min(ndcg, 1.0)}, flags
+    return {"hit": hit_at_k, "recall": recall, "mrr": mrr, "ndcg": ndcg}
+
+
+def _candidate_relevant(
+    candidate: dict, references: set[str], reference_chunks: set[str], keywords: list[str]
+) -> bool:
+    if reference_chunks:
+        return candidate["chunk_id"] in reference_chunks
+    if candidate["doc_id"] in references:
+        return True
+    text = candidate["text"].lower()
+    return any(kw in text for kw in keywords)
+
+
+def _case_metrics(
+    hits: list[dict],
+    references: set[str],
+    reference_chunks: set[str],
+    keywords: list[str],
+    k: int,
+) -> tuple[dict, list[bool]]:
+    """Backwards-compatible helper used by unit tests and plugins."""
+    flags, gains, gold, lowercase = _relevance(hits, references, reference_chunks, keywords)
+    metrics = _metrics_at(
+        hits, flags, gains, references, reference_chunks, lowercase, gold, k
+    )
+    return metrics, flags
 
 
 def execute_run(run_id: str) -> None:
@@ -123,6 +168,11 @@ def execute_run(run_id: str) -> None:
         config = db.loads(run["config"], {})
         top_k = int(config.get("top_k", 5))
         mode = str(config.get("mode", "hybrid"))
+        eval_depth = max(top_k, int(config.get("eval_depth", 20)))
+        use_rerank = bool(config.get("rerank", True))
+        compare_rerank = bool(config.get("compare_rerank", False))
+        min_score = config.get("min_score")
+        relative_cutoff = config.get("relative_cutoff")
         kb_id = dataset["kb_id"]
 
         index = retrieval.get_index(kb_id)
@@ -149,10 +199,60 @@ def execute_run(run_id: str) -> None:
             doc_labeled += 1 if references else 0
             keyword_labeled += 1 if keywords else 0
 
-            hits, _, latency_ms, _ = retrieval.retrieve(
-                kb_id, case["question"], top_k=top_k, mode=mode, index=index
+            hits, _, latency_ms, stats = retrieval.retrieve(
+                kb_id,
+                case["question"],
+                top_k=eval_depth,
+                mode=mode,
+                index=index,
+                use_rerank=use_rerank,
+                min_score=min_score,
+                relative_cutoff=relative_cutoff,
             )
-            metrics, flags = _case_metrics(hits, references, reference_chunks, keywords, top_k)
+            flags, gains, gold, lowercase = _relevance(
+                hits, references, reference_chunks, keywords
+            )
+            metrics = _metrics_at(
+                hits, flags, gains, references, reference_chunks, lowercase, gold, top_k
+            )
+            for cutoff in (1, 3, 5, 10, 20):
+                metrics[f"recall@{cutoff}"] = _metrics_at(
+                    hits, flags, gains, references, reference_chunks, lowercase, gold, cutoff
+                )["recall"]
+            metrics["candidate_hit"] = (
+                1.0
+                if any(
+                    _candidate_relevant(candidate, references, reference_chunks, lowercase)
+                    for candidate in stats.get("candidates", [])
+                )
+                else 0.0
+            )
+
+            if compare_rerank:
+                no_hits, _, _, _ = retrieval.retrieve(
+                    kb_id,
+                    case["question"],
+                    top_k=eval_depth,
+                    mode=mode,
+                    index=index,
+                    use_rerank=False,
+                    min_score=min_score,
+                    relative_cutoff=relative_cutoff,
+                )
+                no_flags, no_gains, no_gold, no_keywords = _relevance(
+                    no_hits, references, reference_chunks, keywords
+                )
+                metrics["mrr_no_rerank"] = _metrics_at(
+                    no_hits,
+                    no_flags,
+                    no_gains,
+                    references,
+                    reference_chunks,
+                    no_keywords,
+                    no_gold,
+                    top_k,
+                )["mrr"]
+
             latencies.append(latency_ms)
 
             serialised_hits = []
@@ -187,8 +287,13 @@ def execute_run(run_id: str) -> None:
         if not scored:
             raise RuntimeError("所有用例都缺少标注（reference_doc_ids / keywords），无法评测")
 
-        keys = ("hit", "recall", "mrr", "ndcg")
+        keys = ("hit", "recall", "mrr", "ndcg", "candidate_hit")
         aggregate = {key: float(np.mean([item[key] for item in scored])) for key in keys}
+        recall_keys = [f"recall@{cutoff}" for cutoff in (1, 3, 5, 10, 20)]
+        recall_means = {
+            key: round(float(np.mean([item[key] for item in scored])), 4) for key in recall_keys
+        }
+
         metrics_payload = {
             "k": float(top_k),
             "cases": float(len(scored)),
@@ -200,9 +305,22 @@ def execute_run(run_id: str) -> None:
             "recall": round(aggregate["recall"], 4),
             "mrr": round(aggregate["mrr"], 4),
             "ndcg": round(aggregate["ndcg"], 4),
+            "candidate_hit_rate": round(aggregate["candidate_hit"], 4),
             "latency_p50": round(_percentile(latencies, 50), 2),
             "latency_p95": round(_percentile(latencies, 95), 2),
+            "eval_depth": float(eval_depth),
+            "rerank": 1.0 if use_rerank else 0.0,
+            **recall_means,
         }
+
+        if compare_rerank:
+            lifts = [
+                item["mrr"] - item["mrr_no_rerank"]
+                for item in scored
+                if "mrr_no_rerank" in item
+            ]
+            if lifts:
+                metrics_payload["rerank_lift"] = round(float(np.mean(lifts)), 4)
 
         with db.transaction() as conn:
             conn.execute("DELETE FROM eval_results WHERE run_id = ?", (run_id,))

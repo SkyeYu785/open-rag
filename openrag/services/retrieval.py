@@ -75,7 +75,7 @@ def _build(kb_id: str, version: int) -> KBIndex:
         FROM chunks c
         JOIN documents d ON d.id = c.doc_id
         LEFT JOIN chunks p ON p.id = c.parent_id
-        WHERE c.kb_id = ? AND c.level = 'child' AND d.status = 'ready'
+        WHERE c.kb_id = ? AND c.level = 'child' AND c.excluded = 0 AND d.status = 'ready'
         ORDER BY c.doc_id, c.ordinal
         """,
         (kb_id,),
@@ -251,8 +251,13 @@ def retrieve(
     relative_cutoff: float | None = None,
     max_per_doc: int | None = None,
     dedupe_parent: bool | None = None,
+    use_rerank: bool | None = None,
 ) -> tuple[list[dict], int, float, dict]:
-    """Return ``(hits, total_child_chunks, latency_ms, stats)``."""
+    """Return ``(hits, total_child_chunks, latency_ms, stats)``.
+
+    ``use_rerank=False`` skips the reranker entirely (used by evaluation to
+    measure the rerank lift).
+    """
     started = time.perf_counter()
     index = index if index is not None else get_index(kb_id)
     if index.size == 0:
@@ -263,6 +268,7 @@ def retrieve(
             "rerank_applied": False,
             "rerank_warning": None,
             "filter_score": "",
+            "candidates": [],
         }
 
     query_vector = get_embedder().embed_query(query)
@@ -277,20 +283,21 @@ def retrieve(
 
     reranker = None
     rerank_warning: str | None = None
-    try:
-        candidate = get_reranker()
-    except Exception as exc:  # noqa: BLE001 - a broken rerank config must not break search
-        candidate = None
-        rerank_warning = f"reranker 配置错误：{exc}"
-        logger.warning("reranker unavailable, falling back to hybrid ranking: %s", exc)
+    if use_rerank is not False:
+        try:
+            candidate = get_reranker()
+        except Exception as exc:  # noqa: BLE001 - a broken rerank config must not break search
+            candidate = None
+            rerank_warning = f"reranker 配置错误：{exc}"
+            logger.warning("reranker unavailable, falling back to hybrid ranking: %s", exc)
 
-    if candidate is not None:
-        usable, warning = reranker_status(candidate)
-        if usable:
-            reranker = candidate
-        else:
-            rerank_warning = warning
-            logger.warning("reranker self-test failed, falling back to hybrid ranking: %s", warning)
+        if candidate is not None:
+            usable, warning = reranker_status(candidate)
+            if usable:
+                reranker = candidate
+            else:
+                rerank_warning = warning
+                logger.warning("reranker self-test failed, falling back to hybrid ranking: %s", warning)
 
     recall_limit = max(top_k, get_settings().rerank_candidates) if reranker else max(top_k * 4, 40)
     recall_limit = min(recall_limit, index.size)
@@ -348,6 +355,10 @@ def retrieve(
         )
 
     rerank_applied = False
+    candidates_snapshot = [
+        {"chunk_id": hit["chunk_id"], "doc_id": hit["doc_id"], "text": hit["text"]}
+        for hit in hits
+    ]
     if reranker is not None and hits:
         try:
             rerank_scores = reranker.rerank(query, [hit["text"] for hit in hits])
@@ -380,5 +391,6 @@ def retrieve(
         "rerank_applied": rerank_applied,
         "rerank_warning": rerank_warning,
         "filter_score": score_key,
+        "candidates": candidates_snapshot,
     }
     return selected, index.size, (time.perf_counter() - started) * 1000, stats

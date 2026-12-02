@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from conftest import SAMPLE, upload
 
-from openrag.services.evaluation import _case_metrics
+from openrag.services.evaluation import _case_metrics, _candidate_relevant, _metrics_at, _relevance
 
 
 def _dataset(client, kb_id: str) -> dict:
@@ -98,6 +98,22 @@ def test_chunk_level_labels_are_strict():
     assert flags == [False, True]
     assert metrics["mrr"] == 0.5
     assert metrics["recall"] == 1.0
+
+
+def test_recall_curve_and_candidate_relevance():
+    hits = [
+        {"chunk_id": "c1", "doc_id": "d1", "text": "无关内容"},
+        {"chunk_id": "c2", "doc_id": "d1", "text": "营业收入 8.62亿元"},
+    ]
+    flags, gains, gold, keywords = _relevance(hits, set(), set(), ["8.62亿元"])
+
+    assert flags == [False, True]
+    assert gold == 1
+    assert _metrics_at(hits, flags, gains, set(), set(), keywords, gold, 1)["recall"] == 0.0
+    assert _metrics_at(hits, flags, gains, set(), set(), keywords, gold, 2)["recall"] == 1.0
+
+    candidate = {"chunk_id": "c2", "doc_id": "d1", "text": "营业收入 8.62亿元"}
+    assert _candidate_relevant(candidate, set(), set(), keywords)
 
 
 def test_chunk_level_labels_are_strict_in_a_run(client, kb):

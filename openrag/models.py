@@ -160,6 +160,11 @@ class CaseOut(BaseModel):
 class RunCreate(BaseModel):
     top_k: int = Field(default=5, ge=1, le=50)
     mode: RetrievalMode = "hybrid"
+    rerank: bool = True
+    compare_rerank: bool = False
+    eval_depth: int = Field(default=20, ge=1, le=50)
+    min_score: float | None = Field(default=None, ge=0)
+    relative_cutoff: float | None = Field(default=None, ge=0, le=1)
 
 
 class CaseResult(BaseModel):

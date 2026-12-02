@@ -175,9 +175,25 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | 指标 | 含义 |
 | --- | --- |
 | Hit@k | Top-k 里至少有一条相关结果；衡量"能不能找到" |
-| Recall@k | 相关文档 / 关键词被召回的比例；衡量"找全了没有" |
+| Recall@k | 相关文档 / 分块 / 关键词被召回的比例；衡量"找全了没有" |
 | MRR | 第一条相关结果排名的倒数均值；衡量"排得靠不靠前" |
 | nDCG@k | 考虑排序位置的相关性质量；衡量"整体排序好不好" |
+| Recall@1 / Recall@10 | Top-1 / Top-10 覆盖率，看加大 k 还有没有收益 |
+| 候选召回 | rerank **之前**的候选池里是否已经包含相关结果；区分"第一段没召回"和"rerank 排错" |
+| Rerank 增益 | MRR（有 rerank）− MRR（无 rerank）；负值说明 rerank 在拖后腿 |
+
+### 批量导入与 baseline
+
+```bash
+# CSV: question,keywords,expected_answer（关键词用 | 分隔）
+python scripts/import_eval_cases.py --kb 员工手册 \
+  --csv examples/eval_financial_report.csv --name "财务报告 · 32 题" --replace
+
+# 一次跑 vector / keyword / hybrid / hybrid+rerank 四组配置
+python scripts/eval_baseline.py --dataset "财务报告 · 32 题"
+```
+
+`docs/evaluation-p0.md` 记录了当前语料上的 baseline 结果和结论。
 
 建议先用 **20–50 条真实问题**建立起基线，再调 `OPENRAG_CHILD_TOKENS`、`top_k`、embedding 模型。指标不动就不要继续加功能。
 
@@ -204,7 +220,7 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | `OPENRAG_RERANK_API_KEY` | – | Bearer token |
 | `OPENRAG_RERANK_CANDIDATES` | `30` | 送入 rerank 的候选数 |
 | `OPENRAG_MIN_SCORE` | `0.01` | 绝对分阈值，低于该值的分块丢弃 |
-| `OPENRAG_RELATIVE_CUTOFF` | `0.75` | 低于 `top × 该值` 的结果丢弃 |
+| `OPENRAG_RELATIVE_CUTOFF` | `0` | 低于 `top × 该值` 的结果丢弃；0 关闭，建议用评测集标定 |
 | `OPENRAG_MAX_PER_DOC` | `0` | 每文档最多返回的分块数，0 不限 |
 | `OPENRAG_DEDUPE_PARENT` | `true` | 同一父块只保留最高分子块 |
 | `OPENRAG_VECTOR_STORE` | `memory` | `memory` / `chroma` |

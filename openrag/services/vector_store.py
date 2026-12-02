@@ -87,7 +87,7 @@ class MemoryVectorStore(VectorStore):
 
         rows = db.query_all(
             "SELECT id, embedding, dim FROM chunks"
-            " WHERE kb_id = ? AND level = 'child' AND embedding IS NOT NULL",
+            " WHERE kb_id = ? AND level = 'child' AND excluded = 0 AND embedding IS NOT NULL",
             (kb_id,),
         )
         if not rows:

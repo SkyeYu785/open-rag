@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     token_count   INTEGER NOT NULL DEFAULT 0,
     start_offset  INTEGER,
     end_offset    INTEGER,
+    excluded      INTEGER NOT NULL DEFAULT 0,
     embedding     BLOB,
     dim           INTEGER NOT NULL DEFAULT 0,
     meta          TEXT NOT NULL DEFAULT '{}',
@@ -117,6 +118,7 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
         "token_count": "INTEGER NOT NULL DEFAULT 0",
         "start_offset": "INTEGER",
         "end_offset": "INTEGER",
+        "excluded": "INTEGER NOT NULL DEFAULT 0",
     },
     "eval_cases": {
         "reference_chunks": "TEXT NOT NULL DEFAULT '[]'",

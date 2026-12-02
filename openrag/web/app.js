@@ -850,6 +850,10 @@ async function renderDatasetView() {
           <option value="vector">向量检索</option>
           <option value="keyword">关键词检索</option>
         </select>
+        <label class="check-inline">
+          <input type="checkbox" id="run-compare" />
+          <span>对比 rerank</span>
+        </label>
         <button class="btn primary" type="submit" id="run-btn" ${cases.length ? '' : 'disabled'}>开始评测</button>
         <span class="faint" id="run-hint" style="font-size:12px;${cases.length ? 'display:none' : ''}">先添加至少一条用例</span>
       </form>
@@ -1040,6 +1044,10 @@ function renderRunDetail(run) {
         ${metricCard('MRR', fmtNum(metrics.mrr), '首个相关结果的平均排名')}
         ${metricCard(`nDCG@${k}`, fmtNum(metrics.ndcg), '排序质量')}
         ${metricCard('P95 延迟', `${Math.round(metrics.latency_p95 ?? 0)} ms`, `P50 ${Math.round(metrics.latency_p50 ?? 0)} ms`)}
+        ${typeof metrics['recall@1'] === 'number' ? metricCard('Recall@1', fmtPct(metrics['recall@1']), 'Top1 覆盖率') : ''}
+        ${typeof metrics['recall@10'] === 'number' ? metricCard('Recall@10', fmtPct(metrics['recall@10']), 'Top10 覆盖率') : ''}
+        ${typeof metrics.candidate_hit_rate === 'number' ? metricCard('候选召回', fmtPct(metrics.candidate_hit_rate), 'rerank 前是否召回') : ''}
+        ${typeof metrics.rerank_lift === 'number' ? metricCard('Rerank 增益', `${metrics.rerank_lift >= 0 ? '+' : ''}${metrics.rerank_lift.toFixed(3)}`, 'MRR 相对无 rerank') : ''}
       </div>
       ${labelWarning}
     </div>
@@ -1097,7 +1105,11 @@ async function startRun() {
   try {
     const run = await api(`/eval/datasets/${state.datasetId}/runs`, {
       method: 'POST',
-      json: { top_k: Number($('#run-topk').value), mode: $('#run-mode').value },
+      json: {
+        top_k: Number($('#run-topk').value),
+        mode: $('#run-mode').value,
+        compare_rerank: $('#run-compare')?.checked ?? false,
+      },
     });
     state.runs.unshift(run);
     state.run = run;

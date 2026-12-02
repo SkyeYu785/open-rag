@@ -180,7 +180,17 @@ def create_run(dataset_id: str, payload: RunCreate, background: BackgroundTasks)
             run_id,
             dataset_id,
             dataset["kb_id"],
-            json.dumps({"top_k": payload.top_k, "mode": payload.mode}),
+            json.dumps(
+                {
+                    "top_k": payload.top_k,
+                    "mode": payload.mode,
+                    "rerank": payload.rerank,
+                    "compare_rerank": payload.compare_rerank,
+                    "eval_depth": payload.eval_depth,
+                    "min_score": payload.min_score,
+                    "relative_cutoff": payload.relative_cutoff,
+                }
+            ),
             db.now(),
         ),
     )
