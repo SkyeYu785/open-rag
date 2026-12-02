@@ -200,6 +200,14 @@ curl -s -X POST localhost:8000/v1/answer \
 
 Web UI 的「问答（LLM）」面板使用同一接口。
 
+答案级评测（正确率 / 忠实度 / 引用率 / 拒答）用同一模型做 judge：
+
+```bash
+python scripts/answer_eval.py --dataset "财务报告 · 82 题"
+```
+
+当前结果与失败分析见 [`docs/answer-eval.md`](docs/answer-eval.md)。
+
 ## 评测怎么用
 
 评测回答一个问题：**改完解析、分块或模型，检索到底变好了还是变差了？**
@@ -475,13 +483,15 @@ openrag/
     rerank.py          rerank 客户端（HTTP / 本地 CrossEncoder）
     vector_store.py    向量存储（memory / Chroma）
     llm.py             OpenAI 兼容 LLM 客户端
-    answer.py          检索 + 引用生成 + 拒答
+    answer.py          检索 + 引用生成 + 拒答 + 证据重试
+    answer_eval.py     答案级评测（LLM judge）
     retrieval.py       向量 + BM25 + RRF + rerank + 过滤
     ingestion.py       解析 → 分块 → 向量化 → 入库
     evaluation.py      指标计算与评测任务
   web/                 零构建 Web UI（index.html / app.js / styles.css）
 scripts/seed_demo.py   演示数据
 scripts/migrate_vectors.py  把 SQLite 向量回填到 Chroma
+scripts/import_eval_cases.py / eval_baseline.py / answer_eval.py  评测脚本
 tests/                 API 与单元测试
 ```
 

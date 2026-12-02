@@ -2,6 +2,7 @@
 
 from . import (
     answer,
+    answer_eval,
     bm25,
     chunking,
     embedding,
@@ -19,6 +20,7 @@ from . import (
 
 __all__ = [
     "answer",
+    "answer_eval",
     "bm25",
     "chunking",
     "embedding",

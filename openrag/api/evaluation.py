@@ -146,8 +146,8 @@ def create_case(dataset_id: str, payload: CaseCreate) -> dict:
     db.execute(
         "INSERT INTO eval_cases"
         " (id, dataset_id, question, reference_docs, reference_chunks, keywords,"
-        "  expect_no_answer, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "  expect_no_answer, expected_answer, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             case_id,
             dataset_id,
@@ -156,6 +156,7 @@ def create_case(dataset_id: str, payload: CaseCreate) -> dict:
             json.dumps(sorted(set(payload.reference_chunk_ids))),
             json.dumps(keywords, ensure_ascii=False),
             1 if payload.expect_no_answer else 0,
+            payload.expected_answer.strip(),
             db.now(),
         ),
     )

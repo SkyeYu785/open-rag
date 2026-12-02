@@ -113,7 +113,8 @@ def main() -> None:
             unresolved += 1
         db.execute(
             "INSERT INTO eval_cases (id, dataset_id, question, reference_docs, reference_chunks,"
-            " keywords, expect_no_answer, created_at) VALUES (?, ?, ?, '[]', ?, ?, ?, ?)",
+            " keywords, expect_no_answer, expected_answer, created_at)"
+            " VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?)",
             (
                 uuid.uuid4().hex,
                 dataset_id,
@@ -121,6 +122,7 @@ def main() -> None:
                 json.dumps(references),
                 json.dumps(case["keywords"], ensure_ascii=False),
                 1 if case["expect_no_answer"] else 0,
+                case["answer"],
                 timestamp,
             ),
         )

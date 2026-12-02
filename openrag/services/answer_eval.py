@@ -1,0 +1,176 @@
+"""Answer-level evaluation with an LLM judge.
+
+Retrieval metrics say whether the right chunk was found; these metrics say
+whether the generated answer is correct, grounded in the retrieved context and
+properly cited.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from .. import db
+from .answer import answer_question
+from .llm import LLMClient, get_llm
+
+JUDGE_SYSTEM = "你是严格的 RAG 答案评审员。只输出 JSON，不要解释。"
+
+JUDGE_TEMPLATE = """【问题】
+{question}
+
+【标准答案】
+{expected}
+
+【模型回答】
+{answer}
+
+【参考资料】
+{sources}
+
+请判断：
+- correct：模型回答与标准答案在关键事实、数值、结论上是否一致（1=一致，0=不一致/缺失/冲突）
+- faithful：模型回答中的每个事实是否都能在参考资料中找到依据（1=全部有依据，0=存在编造或外部知识）
+- cited：模型回答是否给出了 [n] 引用，且编号能在参考资料中找到（1=是，0=否）
+
+只输出 JSON：
+{{"correct":1,"faithful":1,"cited":1,"reason":"不超过30字"}}"""
+
+
+def parse_judgement(text: str) -> dict[str, Any]:
+    match = re.search(r"\{.*\}", text, re.S)
+    if match:
+        try:
+            data = json.loads(match.group(0))
+            return {
+                "correct": 1 if int(data.get("correct", 0)) else 0,
+                "faithful": 1 if int(data.get("faithful", 0)) else 0,
+                "cited": 1 if int(data.get("cited", 0)) else 0,
+                "reason": str(data.get("reason", ""))[:120],
+            }
+        except (ValueError, TypeError):
+            pass
+    return {"correct": 0, "faithful": 0, "cited": 0, "reason": "无法解析评审输出"}
+
+
+def judge(
+    llm: LLMClient, question: str, expected: str, answer: str, sources: list[dict]
+) -> dict[str, Any]:
+    source_text = "\n\n".join(
+        f"[{item['index']}] {item.get('doc_name', '')}\n{item.get('text', '')[:800]}"
+        for item in sources[:5]
+    )
+    messages = [
+        {"role": "system", "content": JUDGE_SYSTEM},
+        {
+            "role": "user",
+            "content": JUDGE_TEMPLATE.format(
+                question=question,
+                expected=expected or "（未提供标准答案）",
+                answer=answer,
+                sources=source_text or "（无）",
+            ),
+        },
+    ]
+    return parse_judgement(llm.chat(messages, temperature=0.0, max_tokens=200))
+
+
+def _percentile(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    import numpy as np
+
+    return float(np.percentile(np.asarray(values, dtype=np.float64), q))
+
+
+def evaluate_dataset(
+    dataset_id: str, *, limit: int | None = None, llm: LLMClient | None = None
+) -> dict[str, Any]:
+    dataset = db.query_one("SELECT * FROM eval_datasets WHERE id = ?", (dataset_id,))
+    if dataset is None:
+        raise ValueError("dataset not found")
+    client = llm or get_llm()
+
+    cases = db.query_all(
+        "SELECT * FROM eval_cases WHERE dataset_id = ? ORDER BY created_at, rowid",
+        (dataset_id,),
+    )
+    if limit:
+        cases = cases[:limit]
+
+    answerable: list[dict] = []
+    no_answer: list[dict] = []
+    latencies: list[float] = []
+
+    for case in cases:
+        expect_no_answer = bool(case.get("expect_no_answer"))
+        started = time.perf_counter()
+        result = answer_question(
+            dataset["kb_id"],
+            case["question"],
+            top_k=5,
+            llm=client,
+        )
+        latencies.append((time.perf_counter() - started) * 1000)
+
+        if expect_no_answer:
+            no_answer.append(
+                {
+                    "question": case["question"],
+                    "refused": result["refused"],
+                    "refusal_correct": 1 if result["refused"] else 0,
+                    "answer": result["answer"][:200],
+                }
+            )
+            continue
+
+        if result["refused"]:
+            judgement = {
+                "correct": 0,
+                "faithful": 0,
+                "cited": 0,
+                "reason": "模型拒答",
+            }
+        else:
+            judgement = judge(
+                client,
+                case["question"],
+                case.get("expected_answer") or "",
+                result["answer"],
+                result.get("sources", []),
+            )
+
+        answerable.append(
+            {
+                "question": case["question"],
+                "answer": result["answer"][:300],
+                "expected": (case.get("expected_answer") or "")[:200],
+                "citations": [cite["index"] for cite in result["citations"]],
+                **judgement,
+            }
+        )
+
+    def mean(items: list[dict], key: str) -> float:
+        if not items:
+            return 0.0
+        return round(sum(item[key] for item in items) / len(items), 4)
+
+    report = {
+        "dataset": dataset["name"],
+        "dataset_id": dataset_id,
+        "cases": len(cases),
+        "answerable_cases": len(answerable),
+        "no_answer_cases": len(no_answer),
+        "answer_correctness": mean(answerable, "correct"),
+        "faithfulness": mean(answerable, "faithful"),
+        "citation_rate": mean(answerable, "cited"),
+        "refused_answerable": sum(1 for item in answerable if item["reason"] == "模型拒答"),
+        "refusal_accuracy": mean(no_answer, "refusal_correct"),
+        "latency_p50": round(_percentile(latencies, 50), 2),
+        "latency_p95": round(_percentile(latencies, 95), 2),
+        "results": answerable,
+        "refusals": no_answer,
+    }
+    return report

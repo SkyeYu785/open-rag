@@ -1311,6 +1311,10 @@ async function openCaseModal() {
         <input id="case-chunks" type="text" placeholder="在文档「分块」预览里复制 ID，指标会更准" />
       </div>
       <div class="field">
+        <label for="case-answer">标准答案（可选，用于答案评测）</label>
+        <input id="case-answer" type="text" placeholder="例如：8.62亿元，同比增长20.6%" maxlength="2000" />
+      </div>
+      <div class="field">
         <label>参考文档（可选，可多选）</label>
         ${ready.length
           ? `<div class="check-list">${ready.map((doc) => `
@@ -1335,6 +1339,7 @@ async function openCaseModal() {
           .filter(Boolean);
         const reference = $$('input[type="checkbox"]:checked', root).map((input) => input.value);
         const expectNoAnswer = $('#case-no-answer', root).checked;
+        const expectedAnswer = $('#case-answer', root).value.trim();
 
         if (!question) {
           toast('请输入问题', 'warn');
@@ -1354,6 +1359,7 @@ async function openCaseModal() {
               reference_doc_ids: reference,
               reference_chunk_ids: chunkIds,
               expect_no_answer: expectNoAnswer,
+              expected_answer: expectedAnswer,
             },
           });
           close();

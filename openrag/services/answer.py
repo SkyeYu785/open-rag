@@ -27,14 +27,72 @@ SYSTEM_PROMPT = """你是企业知识库问答助手。只能依据用户提供�
 1. 每个结论后必须标注来源编号，例如 [1]；可同时引用多个来源 [1][2]。
 2. 资料不足以回答时，只输出：根据现有资料无法回答。
 3. 数字、日期、金额、条款必须与资料完全一致，不得推测或改写。
-4. 用中文回答，先给结论，再给依据，保持简洁。"""
+4. 用中文回答，先给结论，再给依据，保持简洁。
+5. 资料可能有多条，请逐条检查后再回答，不要只看第一条；表格按“列名：值”阅读。
+6. 只要资料中出现了与问题对应的数值或条款，即使表述略有差异，也应直接回答并引用，不要拒答。"""
 
 REFUSAL_ANSWER = "根据现有资料无法回答。"
+
+RETRY_INSTRUCTION = """
+请先逐字摘出资料中能回答问题的原文句子，再给出答案。
+格式：
+证据：<原文句子>
+答案：<回答>[n]
+证据必须逐字来自资料，不得计算、换算或推断；如果资料没有直接给出答案，只输出：根据现有资料无法回答。"""
+
+_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_CITATION_STRIP_RE = re.compile(r"\[\d+\]")
+_COMPACT_RE = re.compile(r"[\s，。；：:、（）()\[\]【】<>《》]")
+
+
+def _compact(text: str) -> str:
+    return _COMPACT_RE.sub("", text)
+
+
+def _numbers(text: str) -> set[str]:
+    text = _CITATION_STRIP_RE.sub("", text)
+    return {match.replace(",", "") for match in _NUMBER_RE.findall(text)}
+
+
+def _extract_answer(text: str) -> str:
+    match = re.search(r"答案[:：]\s*(.+)", text, re.S)
+    return match.group(1).strip() if match else text.strip()
+
+
+def _extract_evidence(text: str) -> str:
+    match = re.search(r"证据[:：]\s*(.+?)(?:\n\s*答案[:：]|$)", text, re.S)
+    return match.group(1).strip().strip("<>《》") if match else ""
+
+
+def _retry_is_grounded(candidate: str, evidence: str, sources: str, query: str) -> bool:
+    if not evidence or _compact(evidence) not in _compact(sources):
+        return False
+    allowed = _numbers(evidence) | _numbers(query)
+    return _numbers(candidate) <= allowed
+
+
+def _format_table_text(text: str) -> str:
+    """Render packed table rows as readable bullet lines for the LLM."""
+    lines: list[str] = []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("[") or " | " in line:
+            lines.append(line)
+            continue
+        if line.count(":") + line.count("：") >= 2:
+            lines.append("- " + line.replace(": ", "：").replace(":", "："))
+        else:
+            lines.append(line)
+    return "\n".join(lines)
 
 
 def _source_block(index: int, hit: dict[str, Any], limit: int = 1200) -> str:
     text = hit.get("context") or hit["text"]
     text = normalize(text)
+    if hit.get("meta", {}).get("table"):
+        text = _format_table_text(text)
     if len(text) > limit:
         text = text[:limit] + "…"
     header = f"[{index}] 《{hit['doc_name']}》"
@@ -94,7 +152,9 @@ def answer_question(
             "answer": REFUSAL_ANSWER,
             "refused": True,
             "grounded": False,
+            "retried": False,
             "citations": [],
+            "sources": [],
             "model": None,
             "total_chunks": total_chunks,
             "retrieve_latency_ms": round(retrieve_ms, 2),
@@ -110,10 +170,34 @@ def answer_question(
     ]
 
     llm_started = time.perf_counter()
-    answer = client.chat(messages)
+    answer = client.chat(messages, temperature=0.0)
     llm_ms = (time.perf_counter() - llm_started) * 1000
 
     refused = any(marker in answer for marker in REFUSAL_MARKERS)
+    retried = False
+
+    if refused:
+        # 7B models often miss a value that is present but densely formatted;
+        # a second pass that forces verbatim evidence fixes most false refusals.
+        retry_started = time.perf_counter()
+        retry = client.chat(
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"【资料】\n{sources}\n\n【问题】\n{query}\n{RETRY_INSTRUCTION}"},
+            ],
+            temperature=0.0,
+        )
+        llm_ms += (time.perf_counter() - retry_started) * 1000
+        candidate = _extract_answer(retry)
+        evidence = _extract_evidence(retry)
+        if (
+            not any(marker in candidate for marker in REFUSAL_MARKERS)
+            and _retry_is_grounded(candidate, evidence, sources, query)
+        ):
+            answer = candidate
+            refused = False
+            retried = True
+
     citations = _citations(answer, hits)
 
     return {
@@ -121,7 +205,17 @@ def answer_question(
         "answer": answer,
         "refused": refused,
         "grounded": bool(citations) and not refused,
+        "retried": retried,
         "citations": citations,
+        "sources": [
+            {
+                "index": index,
+                "chunk_id": hit["chunk_id"],
+                "doc_name": hit["doc_name"],
+                "text": normalize(hit.get("context") or hit["text"])[:1200],
+            }
+            for index, hit in enumerate(hits, start=1)
+        ],
         "model": client.model,
         "total_chunks": total_chunks,
         "retrieve_latency_ms": round(retrieve_ms, 2),

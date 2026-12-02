@@ -146,6 +146,7 @@ class CaseCreate(BaseModel):
     reference_chunk_ids: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
     expect_no_answer: bool = False
+    expected_answer: str = Field(default="", max_length=2000)
 
 
 class CaseOut(BaseModel):
@@ -156,6 +157,7 @@ class CaseOut(BaseModel):
     reference_chunk_ids: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
     expect_no_answer: bool = False
+    expected_answer: str = ""
     created_at: str
 
 
