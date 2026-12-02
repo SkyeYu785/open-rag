@@ -83,6 +83,12 @@ class Settings:
     chroma_url: str
     chroma_collection: str
     chroma_search_ef: int
+    llm_base_url: str
+    llm_model: str
+    llm_api_key: str
+    llm_timeout: float
+    llm_max_tokens: int
+    llm_temperature: float
     cors_origins: tuple[str, ...]
     version: str = VERSION
 
@@ -136,6 +142,12 @@ def get_settings() -> Settings:
         chroma_url=_str("OPENRAG_CHROMA_URL"),
         chroma_collection=_str("OPENRAG_CHROMA_COLLECTION", "openrag_chunks"),
         chroma_search_ef=max(10, _int("OPENRAG_CHROMA_SEARCH_EF", 100)),
+        llm_base_url=_str("OPENRAG_LLM_BASE_URL"),
+        llm_model=_str("OPENRAG_LLM_MODEL", "local-model"),
+        llm_api_key=_str("OPENRAG_LLM_API_KEY"),
+        llm_timeout=_float("OPENRAG_LLM_TIMEOUT", 120.0),
+        llm_max_tokens=max(64, _int("OPENRAG_LLM_MAX_TOKENS", 512)),
+        llm_temperature=min(1.5, max(0.0, _float("OPENRAG_LLM_TEMPERATURE", 0.2))),
         cors_origins=origins or ("*",),
     )
     settings.ensure_dirs()

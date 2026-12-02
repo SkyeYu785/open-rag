@@ -833,6 +833,40 @@ textarea {
   border: 1px solid var(--border);
 }
 
+.answer-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.answer-card.refused {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--warn-soft);
+}
+
+.answer-text {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.answer-cites {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.answer-cites .cite {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .notice {
   margin-top: 12px;
   padding: 10px 12px;

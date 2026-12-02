@@ -10,9 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import db
+from .api import answer as answer_api
 from .api import documents, evaluation, knowledge_bases, retrieval
 from .config import get_settings
-from .services import embedding, rerank
+from .services import embedding, llm, rerank
 from .services import vector_store as vector_store_service
 
 settings = get_settings()
@@ -65,6 +66,7 @@ def health() -> dict:
         },
         "rerank": rerank.rerank_info(),
         "vector_store": vector_store_service.vector_store_info(),
+        "llm": llm.llm_info(),
         "retrieval": {
             "min_score": settings.min_score,
             "relative_cutoff": settings.relative_cutoff,
@@ -75,7 +77,19 @@ def health() -> dict:
     }
 
 
-for router in (knowledge_bases.router, documents.router, retrieval.router, evaluation.router):
+@app.get("/health", include_in_schema=False)
+def health_alias() -> dict:
+    """Plain /health for proxies and container probes."""
+    return health()
+
+
+for router in (
+    knowledge_bases.router,
+    documents.router,
+    retrieval.router,
+    answer_api.router,
+    evaluation.router,
+):
     app.include_router(router, prefix="/v1")
 
 WEB_DIR = Path(__file__).parent / "web"

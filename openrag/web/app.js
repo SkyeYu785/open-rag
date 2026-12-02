@@ -318,6 +318,19 @@ function renderKbView() {
         </form>
         <div id="search-results" class="search-body" style="gap:8px"></div>
       </div>
+    </details>
+
+    <details class="card section search-panel">
+      <summary>问答（LLM）</summary>
+      <div class="search-body">
+        <form class="inline-form" id="answer-form">
+          <div class="grow field" style="margin:0">
+            <input type="search" id="answer-query" placeholder="基于当前知识库生成回答，并给出引用" autocomplete="off" />
+          </div>
+          <button class="btn primary" type="submit" id="answer-btn">回答</button>
+        </form>
+        <div id="answer-result" class="search-body" style="gap:8px"></div>
+      </div>
     </details>`;
 
   const dropzone = $('#dropzone');
@@ -402,6 +415,7 @@ function renderKbView() {
   });
 
   $('#search-form').addEventListener('submit', runSearch);
+  $('#answer-form').addEventListener('submit', runAnswer);
   loadDocs();
 }
 
@@ -656,6 +670,47 @@ async function runSearch(event) {
   } catch (error) {
     box.innerHTML = '';
     toast(error.message, 'err');
+  }
+}
+
+async function runAnswer(event) {
+  event.preventDefault();
+  const query = $('#answer-query').value.trim();
+  if (!query) return;
+
+  const box = $('#answer-result');
+  const button = $('#answer-btn');
+  box.innerHTML = '<p class="faint">正在检索并生成回答…</p>';
+  button.disabled = true;
+
+  try {
+    const result = await api('/answer', {
+      method: 'POST',
+      json: { kb_id: state.kbId, query, top_k: 5 },
+    });
+
+    const citations = result.citations || [];
+    box.innerHTML = `
+      <div class="answer-card ${result.refused ? 'refused' : ''}">
+        <div class="row">
+          <span class="pill ${result.refused ? 'warn' : 'ok'}">
+            ${result.refused ? '拒绝回答' : result.grounded ? '已引用' : '未引用'}
+          </span>
+          <span class="faint" style="font-size:12px">
+            ${escapeHtml(result.model || 'LLM 未配置')} · ${Math.round(result.latency_ms)} ms
+          </span>
+        </div>
+        <div class="answer-text">${escapeHtml(result.answer)}</div>
+        ${citations.length ? `<div class="answer-cites">${citations.map((cite) => `
+          <div class="cite">[${cite.index}] ${escapeHtml(cite.doc_name)}${cite.page ? ` · 第 ${cite.page} 页` : ''}
+            <span class="faint">${escapeHtml((cite.preview || '').slice(0, 90))}</span>
+          </div>`).join('')}</div>` : ''}
+      </div>`;
+  } catch (error) {
+    box.innerHTML = '';
+    toast(error.message, 'err');
+  } finally {
+    button.disabled = false;
   }
 }
 

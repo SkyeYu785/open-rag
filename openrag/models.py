@@ -189,3 +189,38 @@ class RunOut(BaseModel):
     finished_at: str | None = None
     case_count: int = 0
     results: list[CaseResult] | None = None
+
+
+# --------------------------------------------------------------------------- #
+# answer generation (retrieval + LLM)
+# --------------------------------------------------------------------------- #
+class AnswerRequest(BaseModel):
+    kb_id: str
+    query: str = Field(min_length=1, max_length=4000)
+    top_k: int = Field(default=5, ge=1, le=20)
+    mode: RetrievalMode = "hybrid"
+    min_score: float | None = Field(default=None, ge=0)
+    relative_cutoff: float | None = Field(default=None, ge=0, le=1)
+
+
+class AnswerCitation(BaseModel):
+    index: int
+    chunk_id: str
+    doc_id: str
+    doc_name: str
+    page: int | None = None
+    score: float
+    preview: str
+
+
+class AnswerResponse(BaseModel):
+    query: str
+    answer: str
+    refused: bool = False
+    grounded: bool = False
+    citations: list[AnswerCitation] = Field(default_factory=list)
+    model: str | None = None
+    total_chunks: int = 0
+    retrieve_latency_ms: float = 0
+    llm_latency_ms: float = 0
+    latency_ms: float = 0

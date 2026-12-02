@@ -19,6 +19,7 @@
 - **表格行展开**：PDF / DOCX / XLSX / CSV 的表格按 `列名: 值` 渲染，表头随每个分块重复
 - **重排 + 过滤**：可选 cross-encoder 重排（HTTP / 本地），再按相对分、父块去重和每文档上限收敛结果
 - **可插拔向量存储**：默认 SQLite + 进程内矩阵；可选 Chroma，按文档增量 upsert/delete
+- **可选 LLM 问答**：`POST /v1/answer` 检索后生成带引用的回答，资料不足时拒答；LLM 未配置时该接口返回 503，不影响检索
 - **解析质量报告**：每份文档记录解析引擎、页数、表格数、空页、无法识别字符，异常在 UI 标出
 - **解析器可插拔**：注册一个 `ParserSpec` 即可支持新格式，上传校验自动更新
 - **统一文档模型**：解析结果同时提供扁平 sections 和带类型的 blocks（heading/paragraph/table，含 page/level/bbox）
@@ -102,6 +103,7 @@ python -m openrag
 | POST | `/v1/documents/{id}/reindex` | 重新解析与向量化 |
 | GET | `/v1/documents/{id}/chunks` | 分块预览（`offset` / `limit`） |
 | POST | `/v1/retrieve` | 检索：`{kb_id, query, top_k, mode, include_context, min_score, relative_cutoff, max_per_doc, dedupe_parent}` |
+| POST | `/v1/answer` | 检索 + LLM 生成：`{kb_id, query, top_k, mode}`，返回答案、引用、是否拒答 |
 | GET/POST | `/v1/eval/datasets` | 评测集列表 / 创建 |
 | GET/POST | `/v1/eval/datasets/{id}/cases` | 用例列表 / 添加 |
 | POST | `/v1/eval/datasets/{id}/runs` | 发起一次评测（异步） |
@@ -160,6 +162,43 @@ curl -s -X POST localhost:8000/v1/retrieve \
 `recalled / returned / dropped` 描述过滤过程：先召回一批候选，过滤后返回真正相关的。`relevance` 是当前用于过滤的分数（有 reranker 时为重排分）。
 
 `mode` 可选 `hybrid`（默认）/ `vector` / `keyword`。
+
+## 问答（可选 LLM）
+
+配置任意 OpenAI 兼容的 `/v1/chat/completions` 端点后，`/v1/answer` 会在检索结果上生成带引用的回答：
+
+```bash
+OPENRAG_LLM_BASE_URL=http://127.0.0.1:8082
+OPENRAG_LLM_MODEL=Qwen2.5-7B-Instruct-q4_k_m-admin-4bc7F5.gguf
+OPENRAG_LLM_MAX_TOKENS=512
+OPENRAG_LLM_TEMPERATURE=0.2
+```
+
+```bash
+curl -s -X POST localhost:8000/v1/answer \
+  -H 'Content-Type: application/json' \
+  -d '{"kb_id":"<KB_ID>","query":"2024年营业收入是多少？同比增长多少？"}'
+```
+
+```json
+{
+  "answer": "2024年营业收入为8.62亿元，同比增长20.6%。[2]",
+  "refused": false,
+  "grounded": true,
+  "citations": [{"index": 2, "doc_name": "…", "page": 1, "score": 0.0317}],
+  "llm_latency_ms": 640,
+  "latency_ms": 966
+}
+```
+
+行为约定：
+
+- 检索无结果 → 直接返回「根据现有资料无法回答」，不调用 LLM；
+- 模型判断资料不足 → `refused=true`，仍保留引用（便于审计）；
+- 回答未标注 `[n]` → `grounded=false`，调用方可决定是否采信；
+- LLM 不可用 → HTTP 503，检索接口不受影响。
+
+Web UI 的「问答（LLM）」面板使用同一接口。
 
 ## 评测怎么用
 
@@ -230,6 +269,11 @@ python scripts/eval_baseline.py --dataset "财务报告 · 82 题"
 | `OPENRAG_CHROMA_URL` | – | 设置后改用 Chroma server |
 | `OPENRAG_CHROMA_COLLECTION` | `openrag_chunks` | collection 名称 |
 | `OPENRAG_CHROMA_SEARCH_EF` | `100` | HNSW 搜索宽度，越大召回越高、越慢 |
+| `OPENRAG_LLM_BASE_URL` | – | OpenAI 兼容端点，留空则禁用 `/v1/answer` |
+| `OPENRAG_LLM_MODEL` | `local-model` | 模型名 |
+| `OPENRAG_LLM_API_KEY` | – | Bearer token（本地服务通常留空） |
+| `OPENRAG_LLM_MAX_TOKENS` | `512` | 回答长度上限 |
+| `OPENRAG_LLM_TEMPERATURE` | `0.2` | 采样温度 |
 | `OPENRAG_PDF_ENGINE` | `auto` | `auto` / `pdfplumber` / `pypdf` |
 | `OPENRAG_STRIP_BOILERPLATE` | `true` | 去除跨页重复的页眉页脚/水印/页码 |
 | `OPENRAG_PDF_TABLE_FALLBACK` | `true` | 无框线表格的文本策略回退 |
@@ -430,6 +474,8 @@ openrag/
     bm25.py            中文 uni/bi-gram BM25
     rerank.py          rerank 客户端（HTTP / 本地 CrossEncoder）
     vector_store.py    向量存储（memory / Chroma）
+    llm.py             OpenAI 兼容 LLM 客户端
+    answer.py          检索 + 引用生成 + 拒答
     retrieval.py       向量 + BM25 + RRF + rerank + 过滤
     ingestion.py       解析 → 分块 → 向量化 → 入库
     evaluation.py      指标计算与评测任务
