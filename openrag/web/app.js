@@ -884,7 +884,7 @@ async function renderDatasetView() {
         <h3>用例</h3>
         <button class="btn sm" id="add-case">+ 添加用例</button>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap scroll-area eval-cases">
         <table class="table">
           <thead><tr><th>问题</th><th>标注</th><th></th></tr></thead>
           <tbody id="case-body"></tbody>
@@ -916,7 +916,7 @@ async function renderDatasetView() {
         <span class="faint" id="run-hint" style="font-size:12px;${cases.length ? 'display:none' : ''}">先添加至少一条用例</span>
       </form>
       <div class="divider" style="margin:16px 0"></div>
-      <div class="run-list" id="run-list"></div>
+      <div class="run-list scroll-area eval-runs" id="run-list"></div>
     </div>
 
     <div id="run-detail"></div>`;
@@ -1119,7 +1119,7 @@ function renderRunDetail(run) {
         <h3>逐条结果</h3>
         <span class="muted">点击用例展开检索到的分块</span>
       </div>
-      <div class="search-body" style="gap:8px">
+      <div class="search-body scroll-area eval-results" style="gap:8px">
         ${results.map((item) => caseResult(item, k)).join('') || '<p class="faint">没有结果</p>'}
       </div>
     </div>`;

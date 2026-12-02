@@ -912,6 +912,39 @@ textarea {
 }
 
 /* -------------------------------------------------------------- eval results */
+/* Keep the evaluation page compact: every long region scrolls on its own. */
+.scroll-area {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.eval-cases {
+  max-height: clamp(240px, 34vh, 340px);
+}
+
+.eval-cases thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+.eval-runs {
+  max-height: clamp(180px, 26vh, 260px);
+  padding-right: 4px;
+}
+
+.eval-results {
+  max-height: clamp(280px, 44vh, 460px);
+  padding-right: 4px;
+  padding-bottom: 2px;
+}
+
+.eval-results > * {
+  flex: none;
+}
+
 .run-list {
   display: flex;
   flex-direction: column;
