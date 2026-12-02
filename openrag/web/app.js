@@ -51,6 +51,8 @@ function fmtTime(iso) {
 
 const fmtPct = (value) => (typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : '—');
 const fmtNum = (value, digits = 3) => (typeof value === 'number' ? value.toFixed(digits) : '—');
+const ciSub = (ci, base) =>
+  typeof ci === 'number' && ci > 0 ? `${base} · 95% CI ±${(ci * 100).toFixed(1)}pp` : base;
 
 const STATUS = {
   pending: ['待处理', 'warn'],
@@ -927,6 +929,9 @@ function renderCaseTable() {
 
   body.innerHTML = state.cases.map((item) => {
     const marks = [];
+    if (item.expect_no_answer) {
+      marks.push('<span class="pill warn">无答案</span>');
+    }
     const hasChunks = (item.reference_chunk_ids || []).length > 0;
     if (hasChunks) marks.push(`<span class="pill ok">${item.reference_chunk_ids.length} 个参考分块</span>`);
     if (item.reference_doc_ids.length) {
@@ -1039,15 +1044,16 @@ function renderRunDetail(run) {
         <span class="muted">${escapeHtml(run.config?.mode ?? 'hybrid')} · Top ${k} · ${metrics.cases ?? 0} 条有效用例${labelNote}</span>
       </div>
       <div class="metric-grid">
-        ${metricCard(`Hit@${k}`, fmtPct(metrics.hit_rate), '至少命中一个相关分块')}
-        ${metricCard(`Recall@${k}`, fmtPct(metrics.recall), '相关文档/分块/关键词被召回比例')}
-        ${metricCard('MRR', fmtNum(metrics.mrr), '首个相关结果的平均排名')}
-        ${metricCard(`nDCG@${k}`, fmtNum(metrics.ndcg), '排序质量')}
+        ${metricCard(`Hit@${k}`, fmtPct(metrics.hit_rate), ciSub(metrics.hit_rate_ci95, '至少命中一个相关分块'))}
+        ${metricCard(`Recall@${k}`, fmtPct(metrics.recall), ciSub(metrics.recall_ci95, '相关文档/分块/关键词被召回比例'))}
+        ${metricCard('MRR', fmtNum(metrics.mrr), ciSub(metrics.mrr_ci95, '首个相关结果的平均排名'))}
+        ${metricCard(`nDCG@${k}`, fmtNum(metrics.ndcg), ciSub(metrics.ndcg_ci95, '排序质量'))}
         ${metricCard('P95 延迟', `${Math.round(metrics.latency_p95 ?? 0)} ms`, `P50 ${Math.round(metrics.latency_p50 ?? 0)} ms`)}
         ${typeof metrics['recall@1'] === 'number' ? metricCard('Recall@1', fmtPct(metrics['recall@1']), 'Top1 覆盖率') : ''}
         ${typeof metrics['recall@10'] === 'number' ? metricCard('Recall@10', fmtPct(metrics['recall@10']), 'Top10 覆盖率') : ''}
         ${typeof metrics.candidate_hit_rate === 'number' ? metricCard('候选召回', fmtPct(metrics.candidate_hit_rate), 'rerank 前是否召回') : ''}
         ${typeof metrics.rerank_lift === 'number' ? metricCard('Rerank 增益', `${metrics.rerank_lift >= 0 ? '+' : ''}${metrics.rerank_lift.toFixed(3)}`, 'MRR 相对无 rerank') : ''}
+        ${typeof metrics.no_answer_accuracy === 'number' ? metricCard('拒答准确率', fmtPct(metrics.no_answer_accuracy), `${metrics.no_answer_cases ?? 0} 条无答案用例`) : ''}
       </div>
       ${labelWarning}
     </div>
@@ -1237,6 +1243,10 @@ async function openCaseModal() {
         <label for="case-q">问题</label>
         <textarea id="case-q" placeholder="例如：E-201 设备的最大工作压力是多少？"></textarea>
       </div>
+      <label class="check-inline" style="margin-bottom:12px">
+        <input type="checkbox" id="case-no-answer" />
+        <span>无答案（知识库中不存在，应返回 0 条）</span>
+      </label>
       <div class="field">
         <label for="case-kw">关键词（可选，用逗号分隔）</label>
         <input id="case-kw" type="text" placeholder="0.8MPa, 工作压力" />
@@ -1253,7 +1263,7 @@ async function openCaseModal() {
             </div>`
           : '<p class="faint" style="font-size:12.5px">该知识库还没有已就绪的文档</p>'}
       </div>
-      <p class="faint" style="font-size:12px">关键词 / 参考分块 / 参考文档至少填写一项。分块级标注最准，文档级标注会把同文档的所有分块都算作相关。</p>`,
+      <p class="faint" style="font-size:12px">普通用例至少填写关键词 / 参考分块 / 参考文档之一；勾选「无答案」时不需要标注。</p>`,
     footer: '<button class="btn" data-cancel>取消</button><button class="btn primary" data-save>保存</button>',
     onMount: (root, close) => {
       $('#case-q', root).focus();
@@ -1269,12 +1279,13 @@ async function openCaseModal() {
           .map((item) => item.trim())
           .filter(Boolean);
         const reference = $$('input[type="checkbox"]:checked', root).map((input) => input.value);
+        const expectNoAnswer = $('#case-no-answer', root).checked;
 
         if (!question) {
           toast('请输入问题', 'warn');
           return;
         }
-        if (!keywords.length && !reference.length && !chunkIds.length) {
+        if (!expectNoAnswer && !keywords.length && !reference.length && !chunkIds.length) {
           toast('请至少填写关键词、参考分块或选择参考文档', 'warn');
           return;
         }
@@ -1287,6 +1298,7 @@ async function openCaseModal() {
               keywords,
               reference_doc_ids: reference,
               reference_chunk_ids: chunkIds,
+              expect_no_answer: expectNoAnswer,
             },
           });
           close();

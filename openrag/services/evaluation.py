@@ -32,6 +32,19 @@ def _percentile(values: list[float], q: float) -> float:
     return float(np.percentile(np.asarray(values, dtype=np.float64), q))
 
 
+def _bootstrap_ci(values: list[float], samples: int = 1000) -> float:
+    """Half-width of the 95% bootstrap confidence interval for the mean."""
+    if len(values) < 3:
+        return 0.0
+    array = np.asarray(values, dtype=np.float64)
+    rng = np.random.default_rng(42)
+    means = np.array(
+        [rng.choice(array, size=array.size, replace=True).mean() for _ in range(samples)]
+    )
+    low, high = np.percentile(means, [2.5, 97.5])
+    return float((high - low) / 2)
+
+
 def _relevance(
     hits: list[dict],
     references: set[str],
@@ -182,6 +195,7 @@ def execute_run(run_id: str) -> None:
         rows: list[tuple] = []
         scored: list[dict] = []
         latencies: list[float] = []
+        refusals: list[float] = []
         skipped = 0
         chunk_labeled = 0
         doc_labeled = 0
@@ -191,8 +205,55 @@ def execute_run(run_id: str) -> None:
             references = set(db.loads(case["reference_docs"], []))
             reference_chunks = set(db.loads(case.get("reference_chunks"), []))
             keywords = db.loads(case["keywords"], [])
-            if not references and not reference_chunks and not keywords:
+            expect_no_answer = bool(case.get("expect_no_answer"))
+
+            if not expect_no_answer and not references and not reference_chunks and not keywords:
                 skipped += 1
+                continue
+
+            if expect_no_answer:
+                hits, _, latency_ms, _ = retrieval.retrieve(
+                    kb_id,
+                    case["question"],
+                    top_k=eval_depth,
+                    mode=mode,
+                    index=index,
+                    use_rerank=use_rerank,
+                    min_score=min_score,
+                    relative_cutoff=relative_cutoff,
+                )
+                refusal = 1.0 if not hits else 0.0
+                refusals.append(refusal)
+                latencies.append(latency_ms)
+
+                serialised_hits = [
+                    {
+                        "chunk_id": hit["chunk_id"],
+                        "doc_id": hit["doc_id"],
+                        "doc_name": hit["doc_name"],
+                        "page": hit["page"],
+                        "ordinal": hit["ordinal"],
+                        "tokens": hit.get("tokens", 0),
+                        "score": round(hit["score"], 6),
+                        "relevant": False,
+                        "preview": snippet(hit["text"], 280),
+                    }
+                    for hit in hits
+                ]
+
+                metrics = {"refusal": refusal}
+                scored.append(metrics)
+                rows.append(
+                    (
+                        uuid.uuid4().hex,
+                        run_id,
+                        case["id"],
+                        case["question"],
+                        json.dumps(metrics),
+                        json.dumps(serialised_hits, ensure_ascii=False),
+                        latency_ms,
+                    )
+                )
                 continue
 
             chunk_labeled += 1 if reference_chunks else 0
@@ -284,19 +345,36 @@ def execute_run(run_id: str) -> None:
                 )
             )
 
-        if not scored:
+        retrieval_scored = [item for item in scored if "hit" in item]
+        if not retrieval_scored and not refusals:
             raise RuntimeError("所有用例都缺少标注（reference_doc_ids / keywords），无法评测")
 
         keys = ("hit", "recall", "mrr", "ndcg", "candidate_hit")
-        aggregate = {key: float(np.mean([item[key] for item in scored])) for key in keys}
-        recall_keys = [f"recall@{cutoff}" for cutoff in (1, 3, 5, 10, 20)]
-        recall_means = {
-            key: round(float(np.mean([item[key] for item in scored])), 4) for key in recall_keys
-        }
+        if retrieval_scored:
+            aggregate = {
+                key: float(np.mean([item[key] for item in retrieval_scored])) for key in keys
+            }
+            recall_keys = [f"recall@{cutoff}" for cutoff in (1, 3, 5, 10, 20)]
+            recall_means = {
+                key: round(float(np.mean([item[key] for item in retrieval_scored])), 4)
+                for key in recall_keys
+            }
+            intervals = {
+                "hit_rate_ci95": round(_bootstrap_ci([item["hit"] for item in retrieval_scored]), 4),
+                "recall_ci95": round(_bootstrap_ci([item["recall"] for item in retrieval_scored]), 4),
+                "mrr_ci95": round(_bootstrap_ci([item["mrr"] for item in retrieval_scored]), 4),
+                "ndcg_ci95": round(_bootstrap_ci([item["ndcg"] for item in retrieval_scored]), 4),
+            }
+        else:
+            aggregate = {key: 0.0 for key in keys}
+            recall_means = {}
+            intervals = {}
 
         metrics_payload = {
             "k": float(top_k),
             "cases": float(len(scored)),
+            "retrieval_cases": float(len(retrieval_scored)),
+            "no_answer_cases": float(len(refusals)),
             "skipped": float(skipped),
             "chunk_labeled": float(chunk_labeled),
             "doc_labeled": float(doc_labeled),
@@ -311,7 +389,11 @@ def execute_run(run_id: str) -> None:
             "eval_depth": float(eval_depth),
             "rerank": 1.0 if use_rerank else 0.0,
             **recall_means,
+            **intervals,
         }
+
+        if refusals:
+            metrics_payload["no_answer_accuracy"] = round(float(np.mean(refusals)), 4)
 
         if compare_rerank:
             lifts = [

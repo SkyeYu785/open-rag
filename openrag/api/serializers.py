@@ -65,5 +65,6 @@ def case_payload(row: dict[str, Any]) -> dict[str, Any]:
         "reference_doc_ids": db.loads(row["reference_docs"], []),
         "reference_chunk_ids": db.loads(row.get("reference_chunks"), []),
         "keywords": db.loads(row["keywords"], []),
+        "expect_no_answer": bool(row.get("expect_no_answer")),
         "created_at": row["created_at"],
     }

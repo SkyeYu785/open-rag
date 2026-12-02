@@ -73,13 +73,17 @@ def main() -> None:
         for row in csv.DictReader(handle):
             question = (row.get("question") or "").strip()
             keywords = [part.strip() for part in (row.get("keywords") or "").split("|") if part.strip()]
-            if not question or not keywords:
+            no_answer = (row.get("expect_no_answer") or "").strip().lower() in {"1", "true", "yes"}
+            if not question:
+                continue
+            if not no_answer and not keywords:
                 continue
             cases.append(
                 {
                     "question": question,
                     "keywords": keywords,
                     "answer": (row.get("expected_answer") or "").strip(),
+                    "expect_no_answer": no_answer,
                 }
             )
 
@@ -104,18 +108,19 @@ def main() -> None:
 
     unresolved = 0
     for case in cases:
-        references = resolve_chunks(kb["id"], case["keywords"])
-        if not references:
+        references = [] if case["expect_no_answer"] else resolve_chunks(kb["id"], case["keywords"])
+        if not references and not case["expect_no_answer"]:
             unresolved += 1
         db.execute(
             "INSERT INTO eval_cases (id, dataset_id, question, reference_docs, reference_chunks,"
-            " keywords, created_at) VALUES (?, ?, ?, '[]', ?, ?, ?)",
+            " keywords, expect_no_answer, created_at) VALUES (?, ?, ?, '[]', ?, ?, ?, ?)",
             (
                 uuid.uuid4().hex,
                 dataset_id,
                 case["question"],
                 json.dumps(references),
                 json.dumps(case["keywords"], ensure_ascii=False),
+                1 if case["expect_no_answer"] else 0,
                 timestamp,
             ),
         )

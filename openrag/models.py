@@ -145,6 +145,7 @@ class CaseCreate(BaseModel):
     reference_doc_ids: list[str] = Field(default_factory=list)
     reference_chunk_ids: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    expect_no_answer: bool = False
 
 
 class CaseOut(BaseModel):
@@ -154,6 +155,7 @@ class CaseOut(BaseModel):
     reference_doc_ids: list[str] = Field(default_factory=list)
     reference_chunk_ids: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    expect_no_answer: bool = False
     created_at: str
 
 

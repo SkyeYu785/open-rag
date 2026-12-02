@@ -117,7 +117,12 @@ def list_cases(dataset_id: str) -> list[dict]:
 def create_case(dataset_id: str, payload: CaseCreate) -> dict:
     dataset = _get_dataset(dataset_id)
     keywords = list(dict.fromkeys(k.strip() for k in payload.keywords if k.strip()))
-    if not payload.reference_doc_ids and not payload.reference_chunk_ids and not keywords:
+    if (
+        not payload.expect_no_answer
+        and not payload.reference_doc_ids
+        and not payload.reference_chunk_ids
+        and not keywords
+    ):
         raise HTTPException(status_code=400, detail="请至少提供参考文档、参考分块或关键词标注")
 
     valid_docs = {
@@ -140,8 +145,9 @@ def create_case(dataset_id: str, payload: CaseCreate) -> dict:
     case_id = uuid.uuid4().hex
     db.execute(
         "INSERT INTO eval_cases"
-        " (id, dataset_id, question, reference_docs, reference_chunks, keywords, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " (id, dataset_id, question, reference_docs, reference_chunks, keywords,"
+        "  expect_no_answer, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             case_id,
             dataset_id,
@@ -149,6 +155,7 @@ def create_case(dataset_id: str, payload: CaseCreate) -> dict:
             json.dumps(sorted(set(payload.reference_doc_ids))),
             json.dumps(sorted(set(payload.reference_chunk_ids))),
             json.dumps(keywords, ensure_ascii=False),
+            1 if payload.expect_no_answer else 0,
             db.now(),
         ),
     )

@@ -149,6 +149,26 @@ def test_unknown_chunk_id_is_rejected(client, kb):
     assert response.status_code == 400
 
 
+def test_no_answer_case_without_labels(client, kb):
+    upload(client, kb["id"], "E-201.md", SAMPLE)
+    dataset = _dataset(client, kb["id"])
+
+    response = client.post(
+        f"/v1/eval/datasets/{dataset['id']}/cases",
+        json={"question": "公司 CEO 是谁？", "expect_no_answer": True},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["expect_no_answer"] is True
+
+    run = client.post(f"/v1/eval/datasets/{dataset['id']}/runs", json={"top_k": 5}).json()
+    detail = client.get(f"/v1/eval/runs/{run['id']}").json()
+
+    assert detail["status"] == "done", detail
+    assert detail["metrics"]["no_answer_cases"] == 1.0
+    assert detail["metrics"]["no_answer_accuracy"] == 0.0  # retrieval still returns hits
+    assert detail["metrics"]["retrieval_cases"] == 0.0
+
+
 def test_dataset_cascade_delete(client, kb):
     upload(client, kb["id"], "E-201.md", SAMPLE)
     dataset = _dataset(client, kb["id"])

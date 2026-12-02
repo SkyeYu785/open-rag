@@ -74,9 +74,9 @@ def main() -> None:
 
     print(f"dataset: {dataset['name']} ({dataset['id']})")
     print(
-        "| config | hit | recall | mrr | ndcg | cand | R@1 | R@10 | lift | p95 |"
+        "| config | hit | recall | mrr | ndcg | cand | R@1 | R@10 | lift | no-ans | p95 |"
     )
-    print("|---|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
 
     failures = 0
     for name, config in CONFIGS:
@@ -87,7 +87,7 @@ def main() -> None:
             print(f"| {name} | FAILED: {result['error']} |||||||||")
             continue
         print(
-            "| {name} | {hit} | {recall} | {mrr} | {ndcg} | {cand} | {r1} | {r10} | {lift} | {p95} ms |".format(
+            "| {name} | {hit} | {recall} | {mrr} | {ndcg} | {cand} | {r1} | {r10} | {lift} | {noans} | {p95} ms |".format(
                 name=name,
                 hit=pct(metrics.get("hit_rate")),
                 recall=pct(metrics.get("recall")),
@@ -99,6 +99,11 @@ def main() -> None:
                 lift=(
                     f"{metrics['rerank_lift']:+.3f}"
                     if "rerank_lift" in metrics
+                    else "—"
+                ),
+                noans=(
+                    pct(metrics.get("no_answer_accuracy"))
+                    if "no_answer_accuracy" in metrics
                     else "—"
                 ),
                 p95=round(metrics.get("latency_p95", 0)),

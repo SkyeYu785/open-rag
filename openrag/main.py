@@ -79,5 +79,16 @@ for router in (knowledge_bases.router, documents.router, retrieval.router, evalu
     app.include_router(router, prefix="/v1")
 
 WEB_DIR = Path(__file__).parent / "web"
+
+
+class NoCacheStaticFiles(StaticFiles):
+    """Revalidate HTML/JS/CSS so UI fixes are picked up without a hard refresh."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+
 if WEB_DIR.is_dir():
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")

@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS eval_cases (
     reference_docs  TEXT NOT NULL DEFAULT '[]',
     reference_chunks TEXT NOT NULL DEFAULT '[]',
     keywords        TEXT NOT NULL DEFAULT '[]',
+    expect_no_answer INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cases_dataset ON eval_cases(dataset_id);
@@ -122,6 +123,7 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
     },
     "eval_cases": {
         "reference_chunks": "TEXT NOT NULL DEFAULT '[]'",
+        "expect_no_answer": "INTEGER NOT NULL DEFAULT 0",
     },
     "documents": {
         "quality": "TEXT NOT NULL DEFAULT '{}'",

@@ -181,16 +181,18 @@ curl -s -X POST localhost:8000/v1/retrieve \
 | Recall@1 / Recall@10 | Top-1 / Top-10 覆盖率，看加大 k 还有没有收益 |
 | 候选召回 | rerank **之前**的候选池里是否已经包含相关结果；区分"第一段没召回"和"rerank 排错" |
 | Rerank 增益 | MRR（有 rerank）− MRR（无 rerank）；负值说明 rerank 在拖后腿 |
+| 拒答准确率 | 无答案用例中返回 0 条的比例；衡量"不知道就说不知道" |
+| 95% CI | 对 Hit / Recall / MRR / nDCG 做 bootstrap 区间，避免用 1~2 个百分点做决策 |
 
 ### 批量导入与 baseline
 
 ```bash
-# CSV: question,keywords,expected_answer（关键词用 | 分隔）
+# CSV: question,keywords,expected_answer,expect_no_answer（关键词用 | 分隔）
 python scripts/import_eval_cases.py --kb 员工手册 \
-  --csv examples/eval_financial_report.csv --name "财务报告 · 32 题" --replace
+  --csv examples/eval_financial_report.csv --name "财务报告 · 82 题" --replace
 
 # 一次跑 vector / keyword / hybrid / hybrid+rerank 四组配置
-python scripts/eval_baseline.py --dataset "财务报告 · 32 题"
+python scripts/eval_baseline.py --dataset "财务报告 · 82 题"
 ```
 
 `docs/evaluation-p0.md` 记录了当前语料上的 baseline 结果和结论。
