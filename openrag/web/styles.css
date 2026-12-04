@@ -371,6 +371,14 @@ a {
   min-width: 0;
 }
 
+/* the run detail holds two sibling cards; without this they touch each other */
+#run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
 /* -------------------------------------------------------------- page header */
 .page-head {
   display: flex;
