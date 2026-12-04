@@ -159,6 +159,230 @@ function emptyState({ icon = '◈', title, text, action = '' }) {
   </div>`;
 }
 
+/* ---------------------------------------------------------- custom select */
+/* The native <select> stays in the DOM so `.value`, form submission and
+   `change` listeners keep working; a themed button + listbox renders the UI. */
+let openSelect = null;
+let selectSeed = 0;
+
+function enhanceSelect(select) {
+  if (!(select instanceof HTMLSelectElement) || select.multiple) return;
+  if (select.dataset.customSelect === 'true') return;
+  select.dataset.customSelect = 'true';
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'select';
+  select.parentNode.insertBefore(wrapper, select);
+  wrapper.append(select);
+  select.setAttribute('aria-hidden', 'true');
+  select.tabIndex = -1;
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'select-trigger';
+  trigger.setAttribute('role', 'combobox');
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const labelText = select.labels?.[0]?.textContent.trim() || select.title || '';
+  if (select.title) trigger.title = select.title;
+
+  const value = document.createElement('span');
+  value.className = 'select-value';
+  const chevron = document.createElement('span');
+  chevron.className = 'select-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  trigger.append(value, chevron);
+
+  const menuId = `select-menu-${++selectSeed}`;
+  trigger.setAttribute('aria-controls', menuId);
+
+  const menu = document.createElement('div');
+  menu.className = 'select-menu';
+  menu.id = menuId;
+  menu.setAttribute('role', 'listbox');
+  menu.hidden = true;
+
+  wrapper.append(trigger, menu);
+
+  const sync = () => {
+    const option = select.selectedOptions[0] ?? select.options[0];
+    const text = option ? option.textContent : '';
+    value.textContent = text;
+    if (labelText) trigger.setAttribute('aria-label', `${labelText}：${text}`);
+    else trigger.removeAttribute('aria-label');
+    trigger.disabled = select.disabled;
+  };
+  sync();
+
+  let activeIndex = -1;
+  const optionNodes = () => [...menu.children];
+
+  const setActive = (index) => {
+    const nodes = optionNodes();
+    if (!nodes.length) return;
+    activeIndex = Math.max(0, Math.min(index, nodes.length - 1));
+    nodes.forEach((node, i) => node.classList.toggle('is-active', i === activeIndex));
+    const node = nodes[activeIndex];
+    trigger.setAttribute('aria-activedescendant', node.id);
+    node.scrollIntoView({ block: 'nearest' });
+  };
+
+  const close = () => {
+    if (!wrapper.classList.contains('open')) return;
+    wrapper.classList.remove('open');
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.removeAttribute('aria-activedescendant');
+    activeIndex = -1;
+    if (openSelect?.wrapper === wrapper) openSelect = null;
+  };
+
+  const choose = (index) => {
+    const option = select.options[index];
+    if (!option || option.disabled) return;
+    const changed = select.selectedIndex !== index;
+    if (changed) select.selectedIndex = index;
+    sync();
+    close();
+    if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
+    if (trigger.isConnected) trigger.focus();
+  };
+
+  const placeMenu = () => {
+    menu.classList.remove('align-right', 'drop-up');
+    const rect = trigger.getBoundingClientRect();
+    if (rect.left + menu.offsetWidth > window.innerWidth - 8) {
+      menu.classList.add('align-right');
+    }
+
+    // Flip above the trigger when the popup would overflow the viewport or the
+    // nearest scrolling container (e.g. a modal body).
+    let limitTop = 8;
+    let limitBottom = window.innerHeight - 8;
+    for (let node = trigger.parentElement; node; node = node.parentElement) {
+      const { overflowY } = getComputedStyle(node);
+      if (/(auto|scroll)/.test(overflowY)) {
+        const box = node.getBoundingClientRect();
+        limitTop = Math.max(limitTop, box.top + 8);
+        limitBottom = Math.min(limitBottom, box.bottom - 8);
+        break;
+      }
+    }
+    const menuHeight = menu.offsetHeight;
+    if (rect.bottom + 6 + menuHeight > limitBottom && rect.top - 6 - menuHeight > limitTop) {
+      menu.classList.add('drop-up');
+    }
+  };
+
+  const renderMenu = () => {
+    menu.textContent = '';
+    Array.from(select.options).forEach((option, index) => {
+      const item = document.createElement('div');
+      item.className = 'select-option';
+      item.id = `${menuId}-opt-${index}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(option.selected));
+      if (option.disabled) item.classList.add('disabled');
+
+      const text = document.createElement('span');
+      text.className = 'select-option-label';
+      text.textContent = option.textContent;
+      const check = document.createElement('span');
+      check.className = 'select-check';
+      check.textContent = '✓';
+      check.setAttribute('aria-hidden', 'true');
+      item.append(text, check);
+
+      item.addEventListener('pointermove', () => setActive(index));
+      item.addEventListener('click', () => choose(index));
+      menu.append(item);
+    });
+  };
+
+  const open = () => {
+    if (trigger.disabled || wrapper.classList.contains('open')) return;
+    openSelect?.close();
+    renderMenu();
+    wrapper.classList.add('open');
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    placeMenu();
+    setActive(select.selectedIndex >= 0 ? select.selectedIndex : 0);
+    openSelect = { wrapper, close };
+  };
+
+  trigger.addEventListener('click', () => {
+    if (wrapper.classList.contains('open')) close();
+    else open();
+  });
+
+  trigger.addEventListener('keydown', (event) => {
+    const isOpen = wrapper.classList.contains('open');
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+        event.preventDefault();
+        if (!isOpen) open();
+        else setActive(activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
+        break;
+      case 'Home':
+      case 'End':
+        if (!isOpen) break;
+        event.preventDefault();
+        setActive(event.key === 'Home' ? 0 : optionNodes().length - 1);
+        break;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        if (isOpen) choose(activeIndex);
+        else open();
+        break;
+      case 'Escape':
+        if (!isOpen) break;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        break;
+      case 'Tab':
+        close();
+        break;
+      default:
+        break;
+    }
+  });
+
+  // Keep focus on the trigger while clicking an option.
+  menu.addEventListener('pointerdown', (event) => event.preventDefault());
+  select.addEventListener('change', sync);
+
+  // A `<label for>` would otherwise focus the hidden native select.
+  Array.from(select.labels ?? []).forEach((label) => {
+    label.addEventListener('click', (event) => {
+      event.preventDefault();
+      trigger.focus();
+    });
+  });
+  select.addEventListener('focus', () => trigger.focus());
+}
+
+document.addEventListener('pointerdown', (event) => {
+  if (openSelect && !openSelect.wrapper.contains(event.target)) openSelect.close();
+}, true);
+
+window.addEventListener('resize', () => openSelect?.close());
+
+const selectObserver = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node.tagName === 'SELECT') enhanceSelect(node);
+      node.querySelectorAll?.('select').forEach(enhanceSelect);
+    }
+  }
+});
+selectObserver.observe(document.body, { childList: true, subtree: true });
+$$('select').forEach(enhanceSelect);
+
 /* ---------------------------------------------------------------- health */
 async function loadHealth() {
   try {

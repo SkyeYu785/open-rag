@@ -26,6 +26,7 @@
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
   --scrollbar-thumb: rgba(113, 113, 122, 0.42);
   --scrollbar-thumb-hover: rgba(113, 113, 122, 0.68);
+  --pop-shadow: 0 12px 28px rgba(16, 24, 40, 0.14), 0 2px 6px rgba(16, 24, 40, 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -54,6 +55,7 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
     --scrollbar-thumb: rgba(161, 161, 170, 0.38);
     --scrollbar-thumb-hover: rgba(161, 161, 170, 0.62);
+    --pop-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -721,6 +723,196 @@ textarea {
 .inline-form select {
   width: auto;
   min-width: 96px;
+}
+
+/* ------------------------------------------------------------ custom select */
+/* The native <select> is kept for value / form / a11y semantics; the visible
+   trigger and popup are rendered by app.js so they follow the app theme. */
+.select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.select > select {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.field .select {
+  display: flex;
+  width: 100%;
+}
+
+.field .select .select-trigger {
+  width: 100%;
+}
+
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: auto;
+  min-width: 96px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.select-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.select-trigger:focus-visible,
+.select.open .select-trigger {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.select-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1.6px solid var(--faint);
+  border-bottom: 1.6px solid var(--faint);
+  border-radius: 1px;
+  transform: rotate(45deg);
+  transition: transform 0.18s ease, border-color 0.15s;
+}
+
+.select-trigger:hover .select-chevron {
+  border-color: var(--muted);
+}
+
+.select.open .select-chevron {
+  border-color: var(--accent-text);
+  transform: rotate(225deg);
+}
+
+.select-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 70;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: 264px;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--pop-shadow);
+  animation: select-pop 0.13s ease-out;
+}
+
+.select-menu[hidden] {
+  display: none;
+}
+
+.select-menu.align-right {
+  left: auto;
+  right: 0;
+}
+
+.select-menu.drop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.select-option.is-active {
+  background: var(--panel-2);
+}
+
+.select-option[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 550;
+}
+
+.select-option.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.select-check {
+  flex: none;
+  width: 13px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--accent-text);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.select-option[aria-selected="true"] .select-check {
+  opacity: 1;
+}
+
+@keyframes select-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
 }
 
 /* ------------------------------------------------------------------- search */
