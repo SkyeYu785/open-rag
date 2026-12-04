@@ -130,13 +130,13 @@ function openModal({ title, body, footer = '', onMount, onClose }) {
   return { root, close };
 }
 
-function confirmDialog(title, message, confirmText = '确认删除') {
+function confirmDialog(title, message, confirmText = '确认删除', danger = true) {
   return new Promise((resolve) => {
     let answered = false;
     openModal({
       title,
       body: `<p class="muted" style="font-size:13px">${escapeHtml(message)}</p>`,
-      footer: `<button class="btn" data-cancel>取消</button><button class="btn danger" data-ok>${escapeHtml(confirmText)}</button>`,
+      footer: `<button class="btn" data-cancel>取消</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${escapeHtml(confirmText)}</button>`,
       onClose: () => { if (!answered) resolve(false); },
       onMount: (root, close) => {
         $('[data-cancel]', root).addEventListener('click', close);
@@ -390,6 +390,13 @@ function renderKbView() {
     }
 
     if (button.dataset.action === 'reindex') {
+      const ok = await confirmDialog(
+        '重新解析文档',
+        `确定重新解析「${doc.name}」吗？会重新分块并重建该文档的自动评测集，原有分块上的标注将失效。`,
+        '开始重解析',
+        false,
+      );
+      if (!ok) return;
       try {
         await api(`/documents/${doc.id}/reindex`, { method: 'POST' });
         toast('已开始重新解析，完成后分块会更新', 'ok');
@@ -400,8 +407,26 @@ function renderKbView() {
       }
       return;
     }
+    if (button.dataset.action === 'eval') {
+      const ok = await confirmDialog(
+        '重新生成评测集',
+        `确定基于「${doc.name}」的当前分块生成评测集吗？需要调用 LLM，耗时取决于文档长度；已有的自动评测集会被替换。`,
+        '开始生成',
+        false,
+      );
+      if (!ok) return;
+      try {
+        await api(`/documents/${doc.id}/eval-dataset`, { method: 'POST' });
+        toast('正在生成该文档的评测集，稍后可在「评测」页查看', 'ok');
+        await loadDocs();
+        ensureDocPolling();
+      } catch (error) {
+        toast(error.message, 'err');
+      }
+      return;
+    }
     if (button.dataset.action === 'delete') {
-      const ok = await confirmDialog('删除文档', `确定删除「${doc.name}」及其所有分块吗？`);
+      const ok = await confirmDialog('删除文档', `确定删除「${doc.name}」及其分块和自动评测集吗？`);
       if (!ok) return;
       try {
         await api(`/documents/${doc.id}`, { method: 'DELETE' });
@@ -463,6 +488,15 @@ function renderDocs() {
     const warningLine = warnings.length
       ? `<div class="warn-text">${escapeHtml(warnings.join('；'))}</div>`
       : '';
+    const evalStatus = doc.eval_status || '';
+    const evalLine =
+      evalStatus === 'generating' || evalStatus === 'pending'
+        ? '<div class="doc-quality">评测集：生成中…</div>'
+        : evalStatus === 'failed'
+          ? `<div class="warn-text">评测集生成失败：${escapeHtml(doc.eval_error || '未知错误')}</div>`
+          : evalStatus === 'disabled'
+            ? '<div class="doc-quality">评测集：未启用（未配置 LLM）</div>'
+            : '';
     return `<tr>
       <td>
         <div class="doc-name">
@@ -470,6 +504,7 @@ function renderDocs() {
           <div style="min-width:0">
             <div class="name">${escapeHtml(doc.name)}</div>
             ${qualityLine}
+            ${evalLine}
             ${warningLine}
             ${doc.error ? `<div class="err-text">${escapeHtml(doc.error)}</div>` : ''}
           </div>
@@ -481,6 +516,7 @@ function renderDocs() {
       <td class="muted">${fmtTime(doc.updated_at)}</td>
       <td class="row-actions">
         <button class="link-btn" data-action="chunks" data-id="${doc.id}" ${doc.status === 'ready' ? '' : 'disabled'}>分块</button>
+        <button class="link-btn" data-action="eval" data-id="${doc.id}" ${doc.status === 'ready' ? '' : 'disabled'}>评测集</button>
         <button class="link-btn" data-action="reindex" data-id="${doc.id}" ${doc.status === 'processing' ? 'disabled' : ''}>重解析</button>
         <button class="link-btn danger" data-action="delete" data-id="${doc.id}">删除</button>
       </td>
@@ -496,7 +532,11 @@ function renderDocs() {
 }
 
 function ensureDocPolling() {
-  const busy = state.docs.some((doc) => ['pending', 'processing'].includes(doc.status));
+  const busy = state.docs.some(
+    (doc) =>
+      ['pending', 'processing'].includes(doc.status) ||
+      ['pending', 'generating'].includes(doc.eval_status || ''),
+  );
   if (busy && !state.docTimer) {
     state.docTimer = setInterval(async () => {
       if (state.route !== 'documents' || !state.kbId) {
@@ -504,7 +544,11 @@ function ensureDocPolling() {
         return;
       }
       await loadDocs();
-      if (!state.docs.some((doc) => ['pending', 'processing'].includes(doc.status))) {
+      if (!state.docs.some(
+        (doc) =>
+          ['pending', 'processing'].includes(doc.status) ||
+          ['pending', 'generating'].includes(doc.eval_status || ''),
+      )) {
         clearDocTimer();
         refreshKbMeta();
       }
@@ -817,7 +861,7 @@ function renderDatasetList() {
           <span class="item-icon">◎</span>
           <span class="item-main">
             <span class="item-name">${escapeHtml(dataset.name)}</span>
-            <span class="item-meta">${dataset.case_count} 条用例</span>
+            <span class="item-meta">${dataset.case_count} 条用例${dataset.document_id ? ' · 自动生成' : ''}</span>
           </span>
         </button>
       </li>`).join('');
@@ -995,7 +1039,10 @@ function renderCaseTable() {
     }
     if (item.keywords.length) marks.push(`<span class="pill" title="${escapeHtml(item.keywords.join('、'))}">${item.keywords.length} 个关键词</span>`);
     return `<tr>
-      <td style="max-width:520px">${escapeHtml(item.question)}</td>
+      <td style="max-width:520px">
+        ${escapeHtml(item.question)}
+        ${item.expected_answer ? `<div class="doc-quality" title="参考答案">${escapeHtml(item.expected_answer)}</div>` : ''}
+      </td>
       <td><div class="row" style="gap:6px">${marks.join('') || '<span class="faint">—</span>'}</div></td>
       <td class="row-actions">
         <button class="link-btn danger" data-case="${item.id}">删除</button>
@@ -1092,6 +1139,10 @@ function renderRunDetail(run) {
     !metrics.chunk_labeled && metrics.doc_labeled
       ? `<div class="notice">当前用例只有文档级标注：同一文档里的所有分块都会被算作相关，指标偏乐观。建议补充「参考分块」或「关键词」。</div>`
       : '';
+  const staleNotice =
+    Number(metrics.stale_chunk_refs) > 0
+      ? `<div class="notice">有 ${metrics.stale_chunk_refs} 个参考分块已失效（重新解析文档会更换分块 ID）。请重新解析该文档以重建自动评测集，或重新标注用例。</div>`
+      : '';
 
   container.innerHTML = `
     <div class="card section">
@@ -1112,6 +1163,7 @@ function renderRunDetail(run) {
         ${typeof metrics.no_answer_accuracy === 'number' ? metricCard('拒答准确率', fmtPct(metrics.no_answer_accuracy), `${metrics.no_answer_cases ?? 0} 条无答案用例`) : ''}
       </div>
       ${labelWarning}
+      ${staleNotice}
     </div>
 
     <div class="card section">
