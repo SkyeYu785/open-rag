@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS documents (
     chunk_count   INTEGER NOT NULL DEFAULT 0,
     char_count    INTEGER NOT NULL DEFAULT 0,
     quality       TEXT NOT NULL DEFAULT '{}',
+    eval_status   TEXT NOT NULL DEFAULT '',
+    eval_error    TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
@@ -65,6 +67,7 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE TABLE IF NOT EXISTS eval_datasets (
     id            TEXT PRIMARY KEY,
     kb_id         TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    document_id   TEXT REFERENCES documents(id) ON DELETE CASCADE,
     name          TEXT NOT NULL,
     description   TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL,
@@ -127,8 +130,13 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
         "expect_no_answer": "INTEGER NOT NULL DEFAULT 0",
         "expected_answer": "TEXT NOT NULL DEFAULT ''",
     },
+    "eval_datasets": {
+        "document_id": "TEXT REFERENCES documents(id) ON DELETE CASCADE",
+    },
     "documents": {
         "quality": "TEXT NOT NULL DEFAULT '{}'",
+        "eval_status": "TEXT NOT NULL DEFAULT ''",
+        "eval_error": "TEXT",
     },
 }
 
@@ -147,6 +155,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_kb ON chunks(kb_id, level)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id, level, ordinal)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_parent ON chunks(parent_id)")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_datasets_document"
+        " ON eval_datasets(document_id) WHERE document_id IS NOT NULL"
+    )
 
 
 def get_conn() -> sqlite3.Connection:

@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Uplo
 from .. import db
 from ..config import get_settings
 from ..models import ChunkPage, DocumentOut, UploadResponse
-from ..services import ingestion
+from ..services import eval_generation, ingestion
 from ..services.parsing import SUPPORTED_EXTENSIONS
 from .serializers import document_payload, get_kb_or_404
 
@@ -100,6 +100,19 @@ def reindex_document(doc_id: str, background: BackgroundTasks) -> dict:
     )
     background.add_task(ingestion.process_document, doc_id)
     return document_payload(db.query_one("SELECT * FROM documents WHERE id = ?", (doc_id,)))
+
+
+@router.post("/documents/{doc_id}/eval-dataset", status_code=202)
+def regenerate_eval_dataset(doc_id: str, background: BackgroundTasks) -> dict:
+    row = db.query_one("SELECT * FROM documents WHERE id = ?", (doc_id,))
+    if row is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    if row["status"] != "ready":
+        raise HTTPException(status_code=400, detail="文档还没有解析完成")
+    if not get_settings().llm_base_url:
+        raise HTTPException(status_code=400, detail="未配置 LLM，无法生成评测集")
+    background.add_task(eval_generation.generate_for_document, doc_id, force=True)
+    return {"status": "queued"}
 
 
 @router.delete("/documents/{doc_id}", status_code=204)

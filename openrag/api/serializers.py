@@ -40,6 +40,8 @@ def document_payload(row: dict[str, Any]) -> dict[str, Any]:
         "chunk_count": row["chunk_count"],
         "char_count": row["char_count"],
         "quality": db.loads(row.get("quality"), {}),
+        "eval_status": row.get("eval_status") or "",
+        "eval_error": row.get("eval_error"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -49,6 +51,7 @@ def dataset_payload(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "kb_id": row["kb_id"],
+        "document_id": row.get("document_id"),
         "name": row["name"],
         "description": row.get("description") or "",
         "case_count": row.get("case_count", 0),

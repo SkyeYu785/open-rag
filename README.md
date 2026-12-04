@@ -2,7 +2,7 @@
 
 一个最小可用的**自托管 RAG 检索后端**：上传文档 → 解析分块 → 混合检索 → 检索评测。自带 Web UI，单进程、零外部依赖即可跑起来。
 
-> 只做 RAG 里的 **R**（Retrieval），不绑定任何 LLM。这样它既能被 Dify / LangChain / 自研 Agent 直接当检索层用，也能独立做召回质量评测。
+> 检索链路不依赖任何 LLM，既能被 Dify / LangChain / 自研 Agent 直接当检索层用，也能独立做召回质量评测。配置 LLM 后，额外提供可选问答，并在文档入库时自动生成评测集。
 
 ```
 文档入库  PDF / DOCX / XLSX / PPTX / CSV / Markdown / TXT / HTML / EML
@@ -20,12 +20,13 @@
 - **重排 + 过滤**：可选 cross-encoder 重排（HTTP / 本地），再按相对分、父块去重和每文档上限收敛结果
 - **可插拔向量存储**：默认 SQLite + 进程内矩阵；可选 Chroma，按文档增量 upsert/delete
 - **可选 LLM 问答**：`POST /v1/answer` 检索后生成带引用的回答，资料不足时拒答；LLM 未配置时该接口返回 503，不影响检索
+- **自动评测集**：配置 LLM 后，每篇文档解析完成即自动生成一个专属评测集：逐分块提取简洁问答，参考分块固定为当前分块，重解析时自动重建
 - **解析质量报告**：每份文档记录解析引擎、页数、表格数、空页、无法识别字符，异常在 UI 标出
 - **解析器可插拔**：注册一个 `ParserSpec` 即可支持新格式，上传校验自动更新
 - **统一文档模型**：解析结果同时提供扁平 sections 和带类型的 blocks（heading/paragraph/table，含 page/level/bbox）
 - **去页眉页脚/水印**：跨页重复的短行和页码自动剔除，减少检索噪声
 - **可插拔 embedding**：内置离线 hash 向量兜底，支持 sentence-transformers（BGE 等）与任意 OpenAI 兼容接口
-- **可评测**：自带标注数据管理与评测页，改 chunk 策略 / 换模型后能立刻看到指标变化
+- **可评测**：每篇文档自动生成评测集，也可手工补充用例；改 chunk 策略 / 换模型后能立刻看到指标变化
 - **两个页面**：知识库文档管理、检索评测；无构建步骤（原生 ES Module + CSS）
 
 ## 架构
@@ -100,7 +101,8 @@ python -m openrag
 | GET/PATCH/DELETE | `/v1/knowledge-bases/{id}` | 知识库详情 / 修改 / 删除 |
 | GET/POST | `/v1/knowledge-bases/{id}/documents` | 文档列表 / 上传（multipart，字段名 `files`） |
 | GET/DELETE | `/v1/documents/{id}` | 文档详情 / 删除 |
-| POST | `/v1/documents/{id}/reindex` | 重新解析与向量化 |
+| POST | `/v1/documents/{id}/reindex` | 重新解析与向量化（同时重建该文档的自动评测集） |
+| POST | `/v1/documents/{id}/eval-dataset` | 重新生成该文档的自动评测集（需配置 LLM） |
 | GET | `/v1/documents/{id}/chunks` | 分块预览（`offset` / `limit`） |
 | POST | `/v1/retrieve` | 检索：`{kb_id, query, top_k, mode, include_context, min_score, relative_cutoff, max_per_doc, dedupe_parent}` |
 | POST | `/v1/answer` | 检索 + LLM 生成：`{kb_id, query, top_k, mode}`，返回答案、引用、是否拒答 |
@@ -206,7 +208,7 @@ Web UI 的「问答（LLM）」面板使用同一接口。
 答案级评测（正确率 / 忠实度 / 引用率 / 拒答）用同一模型做 judge：
 
 ```bash
-python scripts/answer_eval.py --dataset "财务报告 · 82 题"
+python scripts/answer_eval.py --dataset "E-201离心泵手册 · 自动评测集"
 ```
 
 当前结果与失败分析见 [`docs/answer-eval.md`](docs/answer-eval.md)。
@@ -214,6 +216,20 @@ python scripts/answer_eval.py --dataset "财务报告 · 82 题"
 ## 评测怎么用
 
 评测回答一个问题：**改完解析、分块或模型，检索到底变好了还是变差了？**
+
+### 自动生成（推荐）
+
+配置了 `OPENRAG_LLM_BASE_URL` 后，每篇文档解析完成时，系统会自动：
+
+1. 从该文档的子分块中抽取样本（默认每篇最多 20 个，`OPENRAG_EVAL_CASES_PER_DOC`；设 `0` 表示全部分块）；
+2. 调 LLM 为每个分块提取一个简洁问题和答案（限制问题/答案长度，表格分块也能出题，目录和页眉会被跳过）；
+3. 建立名为 `<文档名> · 自动评测集` 的评测集，参考分块就是该分块本身。
+
+生成后还会让 LLM 逐条质检：答案必须能被来源分块直接支持，问题必须自包含、有明确检索价值。不合格的问答直接丢弃，不会为了凑满 20 条补题；没有可提问内容的分块也会跳过，所以最终条数可能少于 20。
+
+每个评测集只覆盖一篇文档，单次评测快，指标也能定位到具体文档。文档重新解析时会删除旧评测集、按新分块重建，不会出现分块 ID 失效导致的 0 分。文档列表会显示生成状态；LLM 未配置时跳过，不影响入库和检索。也可以调 `POST /v1/documents/{id}/eval-dataset` 手动重建。
+
+### 手工补充
 
 1. 在「评测」页新建评测集（绑定一个知识库）
 2. 添加用例，每条用例提供至少一种标注（精度从高到低）：
@@ -234,18 +250,14 @@ python scripts/answer_eval.py --dataset "财务报告 · 82 题"
 | 拒答准确率 | 无答案用例中返回 0 条的比例；衡量"不知道就说不知道" |
 | 95% CI | 对 Hit / Recall / MRR / nDCG 做 bootstrap 区间，避免用 1~2 个百分点做决策 |
 
-### 批量导入与 baseline
+### Baseline
 
 ```bash
-# CSV: question,keywords,expected_answer,expect_no_answer（关键词用 | 分隔）
-python scripts/import_eval_cases.py --kb 员工手册 \
-  --csv examples/eval_financial_report.csv --name "财务报告 · 82 题" --replace
-
 # 一次跑 vector / keyword / hybrid / hybrid+rerank 四组配置
-python scripts/eval_baseline.py --dataset "财务报告 · 82 题"
+python scripts/eval_baseline.py --dataset "E-201离心泵手册 · 自动评测集"
 ```
 
-`docs/evaluation-p0.md` 记录了当前语料上的 baseline 结果和结论。
+`docs/evaluation-p0.md` 记录了早期手工标注语料上的 baseline 结果和结论。
 
 建议先用 **20–50 条真实问题**建立起基线，再调 `OPENRAG_CHILD_TOKENS`、`top_k`、embedding 模型。指标不动就不要继续加功能。
 
@@ -285,6 +297,8 @@ python scripts/eval_baseline.py --dataset "财务报告 · 82 题"
 | `OPENRAG_LLM_API_KEY` | – | Bearer token（本地服务通常留空） |
 | `OPENRAG_LLM_MAX_TOKENS` | `512` | 回答长度上限 |
 | `OPENRAG_LLM_TEMPERATURE` | `0.2` | 采样温度 |
+| `OPENRAG_EVAL_AUTO_GENERATE` | `true` | 文档解析完成后自动生成评测集（需配置 LLM） |
+| `OPENRAG_EVAL_CASES_PER_DOC` | `20` | 每篇文档最多生成多少条用例；`0` 表示所有分块 |
 | `OPENRAG_PDF_ENGINE` | `auto` | `auto` / `pdfplumber` / `pypdf` |
 | `OPENRAG_STRIP_BOILERPLATE` | `true` | 去除跨页重复的页眉页脚/水印/页码 |
 | `OPENRAG_PDF_TABLE_FALLBACK` | `true` | 无框线表格的文本策略回退 |
@@ -491,10 +505,11 @@ openrag/
     retrieval.py       向量 + BM25 + RRF + rerank + 过滤
     ingestion.py       解析 → 分块 → 向量化 → 入库
     evaluation.py      指标计算与评测任务
+    eval_generation.py 文档入库后调 LLM 生成逐文档评测集
   web/                 零构建 Web UI（index.html / app.js / styles.css）
 scripts/seed_demo.py   演示数据
 scripts/migrate_vectors.py  把 SQLite 向量回填到 Chroma
-scripts/import_eval_cases.py / eval_baseline.py / answer_eval.py  评测脚本
+scripts/eval_baseline.py / answer_eval.py  评测脚本
 tests/                 API 与单元测试
 ```
 
@@ -513,7 +528,7 @@ pytest
 - **PDF 解析依赖 pdfplumber**：有边框的表格会抽成结构化表格；无边框表格和多栏排版仍会退化成文本
 - **Markdown / HTML 里的表格**仍按普通文本处理
 - **没有鉴权与多租户**：请只在内网或反向代理之后暴露
-- **没有 LLM 生成**：本项目的产出是「带分数的上下文」，生成交给调用方，避免把模型选择绑定进检索层
+- **LLM 只用于可选能力**：检索链路不依赖模型；配置 LLM 后才启用问答和自动评测集生成，未配置时两者自动跳过
 - **BM25 索引在进程内构建**：知识库发生变化时按 `version` 自动重建，重启后首次查询会重建一次
 
 ## Roadmap

@@ -71,11 +71,11 @@
 
 ## 复现
 
-```bash
-python scripts/import_eval_cases.py --kb 员工手册 \
-  --csv examples/eval_financial_report.csv --name "财务报告 · 82 题" --replace
+该基线产生于早期的手动 CSV 导入流程（`scripts/import_eval_cases.py` 已移除）。
+当前版本会在文档解析完成后自动生成逐文档评测集，可直接重跑 baseline：
 
-python scripts/eval_baseline.py --dataset "财务报告 · 82 题"
+```bash
+python scripts/eval_baseline.py --dataset "企业内部资料：2024年度财务报告（精简版） · 自动评测集"
 ```
 
 ## 下一步

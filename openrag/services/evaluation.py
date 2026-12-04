@@ -192,6 +192,14 @@ def execute_run(run_id: str) -> None:
         if index.size == 0:
             raise RuntimeError("知识库还没有可检索的分块，请先上传文档")
 
+        valid_chunk_ids = {
+            row["id"]
+            for row in db.query_all(
+                "SELECT id FROM chunks WHERE kb_id = ? AND level = 'child' AND excluded = 0",
+                (kb_id,),
+            )
+        }
+
         rows: list[tuple] = []
         scored: list[dict] = []
         latencies: list[float] = []
@@ -200,12 +208,15 @@ def execute_run(run_id: str) -> None:
         chunk_labeled = 0
         doc_labeled = 0
         keyword_labeled = 0
+        stale_chunk_refs = 0
 
         for case in cases:
             references = set(db.loads(case["reference_docs"], []))
             reference_chunks = set(db.loads(case.get("reference_chunks"), []))
             keywords = db.loads(case["keywords"], [])
             expect_no_answer = bool(case.get("expect_no_answer"))
+            if reference_chunks:
+                stale_chunk_refs += len(reference_chunks - valid_chunk_ids)
 
             if not expect_no_answer and not references and not reference_chunks and not keywords:
                 skipped += 1
@@ -379,6 +390,7 @@ def execute_run(run_id: str) -> None:
             "chunk_labeled": float(chunk_labeled),
             "doc_labeled": float(doc_labeled),
             "keyword_labeled": float(keyword_labeled),
+            "stale_chunk_refs": float(stale_chunk_refs),
             "hit_rate": round(aggregate["hit"], 4),
             "recall": round(aggregate["recall"], 4),
             "mrr": round(aggregate["mrr"], 4),

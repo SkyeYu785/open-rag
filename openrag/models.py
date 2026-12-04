@@ -47,6 +47,8 @@ class DocumentOut(BaseModel):
     chunk_count: int = 0
     char_count: int = 0
     quality: dict[str, Any] = Field(default_factory=dict)
+    eval_status: str = ""
+    eval_error: str | None = None
     created_at: str
     updated_at: str
 
@@ -133,6 +135,7 @@ class DatasetCreate(BaseModel):
 class DatasetOut(BaseModel):
     id: str
     kb_id: str
+    document_id: str | None = None
     name: str
     description: str = ""
     case_count: int = 0

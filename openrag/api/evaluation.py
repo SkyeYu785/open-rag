@@ -97,7 +97,12 @@ def create_dataset(payload: DatasetCreate) -> dict:
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: str) -> None:
-    _get_dataset(dataset_id)
+    row = _get_dataset(dataset_id)
+    if row.get("document_id"):
+        db.execute(
+            "UPDATE documents SET eval_status = '', eval_error = NULL WHERE id = ?",
+            (row["document_id"],),
+        )
     db.execute("DELETE FROM eval_datasets WHERE id = ?", (dataset_id,))
 
 

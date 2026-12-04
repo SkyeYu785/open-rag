@@ -22,6 +22,9 @@ os.environ["OPENRAG_MIN_SCORE"] = "0"
 os.environ["OPENRAG_RELATIVE_CUTOFF"] = "0"
 os.environ["OPENRAG_MAX_PER_DOC"] = "0"
 os.environ["OPENRAG_DEDUPE_PARENT"] = "true"
+os.environ["OPENRAG_LLM_BASE_URL"] = ""
+os.environ["OPENRAG_LLM_API_KEY"] = ""
+os.environ["OPENRAG_EVAL_AUTO_GENERATE"] = "false"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

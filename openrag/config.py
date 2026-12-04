@@ -89,6 +89,8 @@ class Settings:
     llm_timeout: float
     llm_max_tokens: int
     llm_temperature: float
+    eval_auto_generate: bool
+    eval_cases_per_doc: int
     cors_origins: tuple[str, ...]
     version: str = VERSION
 
@@ -148,6 +150,8 @@ def get_settings() -> Settings:
         llm_timeout=_float("OPENRAG_LLM_TIMEOUT", 120.0),
         llm_max_tokens=max(64, _int("OPENRAG_LLM_MAX_TOKENS", 512)),
         llm_temperature=min(1.5, max(0.0, _float("OPENRAG_LLM_TEMPERATURE", 0.2))),
+        eval_auto_generate=_bool("OPENRAG_EVAL_AUTO_GENERATE", True),
+        eval_cases_per_doc=max(0, _int("OPENRAG_EVAL_CASES_PER_DOC", 20)),
         cors_origins=origins or ("*",),
     )
     settings.ensure_dirs()

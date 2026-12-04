@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import db
 from ..config import get_settings
-from . import retrieval
+from . import eval_generation, retrieval
 from .chunking import Chunk, chunk_sections
 from .embedding import get_embedder
 from .parsing import ParseError, parse_file
@@ -151,6 +151,12 @@ def process_document(doc_id: str) -> None:
             store.name,
         )
 
+        # The document is ready; a failed eval generation must not mark it failed.
+        try:
+            eval_generation.generate_for_document(doc_id)
+        except Exception:  # noqa: BLE001 - surfaced through documents.eval_error
+            logger.warning("eval dataset generation failed for %s", document["name"], exc_info=True)
+
     except Exception as exc:  # noqa: BLE001 - surfaced to the UI through documents.error
         logger.warning("failed to index %s: %s", document["name"], exc)
         db.execute(
@@ -228,6 +234,7 @@ def delete_document(doc_id: str) -> bool:
     except OSError:  # pragma: no cover - best effort cleanup
         logger.warning("could not remove %s", path)
 
+    db.execute("DELETE FROM eval_datasets WHERE document_id = ?", (doc_id,))
     db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     db.bump_kb_version(document["kb_id"])
     retrieval.invalidate(document["kb_id"])
