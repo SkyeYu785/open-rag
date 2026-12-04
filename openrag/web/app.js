@@ -1165,23 +1165,33 @@ async function renderDatasetView() {
         <h3>运行评测</h3>
         <span class="muted">对当前知识库执行检索，并计算 Hit / Recall / MRR / nDCG</span>
       </div>
-      <form class="inline-form" id="run-form">
-        <select id="run-topk" title="Top K">
-          <option value="3">Top 3</option>
-          <option value="5" selected>Top 5</option>
-          <option value="10">Top 10</option>
-        </select>
-        <select id="run-mode" title="检索模式">
-          <option value="hybrid">混合检索</option>
-          <option value="vector">向量检索</option>
-          <option value="keyword">关键词检索</option>
-        </select>
-        <label class="check-inline">
-          <input type="checkbox" id="run-compare" />
-          <span>对比 rerank</span>
-        </label>
-        <button class="btn primary" type="submit" id="run-btn" ${cases.length ? '' : 'disabled'}>开始评测</button>
-        <span class="faint" id="run-hint" style="font-size:12px;${cases.length ? 'display:none' : ''}">先添加至少一条用例</span>
+      <form class="inline-form run-form" id="run-form">
+        <div class="run-controls">
+          <select id="run-topk" title="每次检索返回的结果数量">
+            <option value="3">Top 3</option>
+            <option value="5" selected>Top 5</option>
+            <option value="10">Top 10</option>
+          </select>
+          <select id="run-mode" title="检索模式">
+            <option value="hybrid">混合检索</option>
+            <option value="vector">向量检索</option>
+            <option value="keyword">关键词检索</option>
+          </select>
+          <label class="switch-field" title="额外用不启用 rerank 的方式检索同一批用例，对比 MRR 差异">
+            <span class="switch">
+              <input type="checkbox" id="run-compare" />
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">对比 Rerank</span>
+              <span class="switch-sub">额外计算 MRR 增益</span>
+            </span>
+          </label>
+        </div>
+        <div class="run-actions">
+          <span class="faint" id="run-hint" style="font-size:12px;${cases.length ? 'display:none' : ''}">先添加至少一条用例</span>
+          <button class="btn primary" type="submit" id="run-btn" ${cases.length ? '' : 'disabled'}>开始评测</button>
+        </div>
       </form>
       <div class="divider" style="margin:16px 0"></div>
       <div class="run-list scroll-area eval-runs" id="run-list"></div>

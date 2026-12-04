@@ -725,6 +725,128 @@ textarea {
   min-width: 96px;
 }
 
+/* --------------------------------------------------------- eval run toolbar */
+.run-form {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.run-controls,
+.run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.run-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.switch-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.switch-field:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.switch-field:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: var(--accent-soft);
+}
+
+.switch-field:has(input:focus-visible) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 30px;
+  height: 18px;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+  pointer-events: none;
+  transition: background 0.16s ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.28);
+  transition: transform 0.16s ease;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--accent);
+}
+
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(12px);
+}
+
+.switch-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.switch-title {
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--text);
+}
+
+.switch-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.switch-field:has(input:checked) .switch-title {
+  color: var(--accent-text);
+}
+
+.switch-field:has(input:checked) .switch-sub {
+  color: var(--accent-text);
+  opacity: 0.8;
+}
+
 /* ------------------------------------------------------------ custom select */
 /* The native <select> is kept for value / form / a11y semantics; the visible
    trigger and popup are rendered by app.js so they follow the app theme. */
